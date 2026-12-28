@@ -1,15 +1,23 @@
 /**
- * Mobile-only Glass Demo App
- * Default theme palette: Smoked Iris (#22192B -> #6D5B7E -> #C8BCD6 -> #F2EEF6)
+ * Mobile-only Glass Weather App
+ * Default theme palette: Smoked Iris (#F2EEF6 -> #C8BCD6 -> #6D5B7E -> #22192B)
+ * Tabs: Home | Explore | Settings | Profile
  */
 
 import { mountAppTabBar } from './tabbar.js';
 import { mountAppTopBar } from './topbar.js';
 import { getCurrentPalette, getCssGradientString, getSafeAreaInsets } from './gradient.js';
 import { getWeatherContentHeight } from './weatherScene.js';
+import { getSettingsContentHeight } from './settingsScene.js';
+import { getSettings, subscribeSettings } from './settingsState.js';
+import {
+  fetchDefaultWeather,
+  fetchCurrentLocationWeather,
+  getWeatherData,
+} from './weatherData.js';
 
 export const APP_CONFIG = {
-  name: 'Glass Demo App',
+  name: 'Glass Weather App',
   palette: getCurrentPalette().name,
 };
 
@@ -21,6 +29,7 @@ function initApp() {
   const root = document.getElementById('app-content');
   const tabbarCanvas = document.getElementById('tabbar-canvas');
   const topbarCanvas = document.getElementById('topbar-canvas');
+  const settingsCanvas = document.getElementById('settings-canvas');
   const bgGradientEl = document.querySelector('.bg-gradient');
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (!root || !tabbarCanvas || !topbarCanvas) return;
@@ -36,21 +45,62 @@ function initApp() {
   const state = {
     activeTab: 'home',
     paletteName: palette.name,
+    scrollByTab: { home: 0, explore: 0, settings: 0, profile: 0 },
     scrollY: 0,
   };
 
+  let maxScroll = 0;
+  let scrollVel = 0;
+  let scrollRaf = 0;
+  let smoothScrollRaf = 0;
+  let activeScrollPointer = null;
+  let lastPointerY = 0;
+  let lastPointerTime = 0;
+
   const tabbar = mountAppTabBar(tabbarCanvas, (index, item) => {
-    state.activeTab = item.id;
+    switchPage(item.id);
     document.dispatchEvent(
       new CustomEvent('app:tabchange', { detail: { index, item } })
     );
   });
   tabbar.notifyThemeChanged(palette);
+  tabbar.applySettings(getSettings());
 
-  let smoothScrollRaf = 0;
+  function redrawWeatherScene() {
+    tabbar.pipeline.backdropDirty = true;
+    tabbar.requestFrame();
+    if (state.activeTab !== 'settings') {
+      topbar.pipeline.backdropDirty = true;
+      topbar.requestFrame();
+    }
+  }
+
+  function applyScroll(nextY) {
+    const clamped = clamp(nextY, 0, maxScroll);
+    state.scrollY = clamped;
+    state.scrollByTab[state.activeTab] = clamped;
+    tabbar.setScrollY(clamped);
+    if (state.activeTab === 'settings') {
+      settingsControls?.setScrollY(clamped);
+    } else {
+      topbar.setScrollY(clamped);
+    }
+  }
+
+  function stopMomentum() {
+    if (scrollRaf) {
+      cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+    }
+    if (smoothScrollRaf) {
+      cancelAnimationFrame(smoothScrollRaf);
+      smoothScrollRaf = 0;
+    }
+    scrollVel = 0;
+  }
+
   function smoothScrollToTop() {
     stopMomentum();
-    if (smoothScrollRaf) cancelAnimationFrame(smoothScrollRaf);
     const tick = () => {
       smoothScrollRaf = 0;
       const remaining = state.scrollY;
@@ -64,38 +114,115 @@ function initApp() {
     smoothScrollRaf = requestAnimationFrame(tick);
   }
 
-  const topbar = mountAppTopBar(
-    topbarCanvas,
-    (query) => {
-      document.dispatchEvent(
-        new CustomEvent('app:search', { detail: { query } })
-      );
+  const topbar = mountAppTopBar(topbarCanvas, {
+    onLocation: () => {
+      smoothScrollToTop();
+      fetchCurrentLocationWeather()
+        .then(redrawWeatherScene)
+        .catch(() => {});
+      document.dispatchEvent(new CustomEvent('app:location'));
     },
-    smoothScrollToTop
-  );
+    onPageChange: (pageIndex) => {
+      document.dispatchEvent(new CustomEvent('app:pagechange', { detail: { pageIndex } }));
+    },
+    onShare: () => {
+      const d = getWeatherData();
+      if (navigator.share) {
+        navigator.share({
+          title: `${d.city} Weather`,
+          text: `${d.temp}° · ${d.condition} · H:${d.high}° L:${d.low}° · AQI ${d.aqi} (${d.aqiLabel})`,
+        }).catch(() => {});
+      }
+      document.dispatchEvent(new CustomEvent('app:share'));
+    },
+    onMore: () => {
+      tabbar.setSelectedIndex(2, true);
+      switchPage('settings');
+      document.dispatchEvent(new CustomEvent('app:more'));
+    },
+  });
 
-  // ── Smooth Touch + Wheel Scroll Controller (feeds live scrollY to both glass canvases) ──
-  let maxScroll = 0;
-  let scrollVel = 0;
-  let scrollRaf = 0;
-  let activeScrollPointer = null;
-  let lastPointerY = 0;
-  let lastPointerTime = 0;
+  // Lazy-load Settings WebGL2 context, shaders, FBOs & Track@3x.png ONLY when user opens Settings
+  let settingsControls = null;
+  let settingsLoadPromise = null;
+
+  function ensureSettingsControls() {
+    if (settingsControls || !settingsCanvas) return Promise.resolve(settingsControls);
+    if (!settingsLoadPromise) {
+      settingsLoadPromise = import('./settingsControls.js')
+        .then(({ mountSettingsControls }) => {
+          settingsControls = mountSettingsControls(settingsCanvas, {
+            onScrollDelta: (dy) => {
+              stopMomentum();
+              applyScroll(state.scrollY + dy);
+            },
+          });
+          if (window.__glassApp) window.__glassApp.settingsControls = settingsControls;
+          if (state.activeTab === 'settings') {
+            settingsControls?.setScrollY(state.scrollY);
+            settingsControls?.setVisible(true);
+          }
+          return settingsControls;
+        })
+        .catch(() => null);
+    }
+    return settingsLoadPromise;
+  }
 
   function recomputeMaxScroll() {
     const safe = getSafeAreaInsets();
-    const contentH = getWeatherContentHeight(window.innerWidth, safe.top, safe.bottom);
+    const contentH =
+      state.activeTab === 'settings'
+        ? getSettingsContentHeight(window.innerWidth, safe.top, safe.bottom)
+        : getWeatherContentHeight(window.innerWidth, safe.top, safe.bottom);
     maxScroll = Math.max(0, contentH - window.innerHeight);
     applyScroll(state.scrollY);
   }
 
-  function applyScroll(nextY) {
-    const clamped = clamp(nextY, 0, maxScroll);
-    state.scrollY = clamped;
-    tabbar.setScrollY(clamped);
-    topbar.setScrollY(clamped);
+  function switchPage(tabId) {
+    if (!tabId || state.activeTab === tabId) return;
+    stopMomentum();
+    state.activeTab = tabId;
+    const isSettings = tabId === 'settings';
+
+    if (themeMeta) {
+      themeMeta.setAttribute('content', isSettings ? '#F1EFEA' : palette.topHex);
+    }
+
+    tabbar.setActivePage(tabId);
+    topbar.setVisible(!isSettings);
+    if (isSettings) {
+      if (settingsControls) {
+        settingsControls.setVisible(true);
+      } else {
+        ensureSettingsControls();
+      }
+    } else {
+      settingsControls?.setVisible(false);
+    }
+
+    state.scrollY = state.scrollByTab[tabId] || 0;
+    recomputeMaxScroll();
+    applyScroll(state.scrollY);
   }
 
+  // Subscribe to live Settings updates -> only redraw active surfaces
+  subscribeSettings((nextSettings) => {
+    tabbar.applySettings(nextSettings);
+    if (state.activeTab === 'settings') {
+      settingsControls?.invalidate();
+    } else {
+      topbar.pipeline.backdropDirty = true;
+      topbar.requestFrame();
+    }
+  });
+
+  // Immediately fetch live Open-Meteo weather + US AQI (no API key required)
+  fetchDefaultWeather()
+    .then(redrawWeatherScene)
+    .catch(() => {});
+
+  // ── Wheel + Touch Momentum Scrolling ──
   function stepMomentum() {
     scrollRaf = 0;
     if (Math.abs(scrollVel) < 0.04) {
@@ -112,19 +239,6 @@ function initApp() {
     scrollRaf = requestAnimationFrame(stepMomentum);
   }
 
-  function stopMomentum() {
-    if (scrollRaf) {
-      cancelAnimationFrame(scrollRaf);
-      scrollRaf = 0;
-    }
-    if (smoothScrollRaf) {
-      cancelAnimationFrame(smoothScrollRaf);
-      smoothScrollRaf = 0;
-    }
-    scrollVel = 0;
-  }
-
-  // Wheel / trackpad scrolling anywhere on screen
   window.addEventListener(
     'wheel',
     (e) => {
@@ -135,7 +249,6 @@ function initApp() {
     { passive: false }
   );
 
-  // Touch / pointer drag scrolling on canvas (skips drags handled by the TabBar pill)
   tabbarCanvas.addEventListener('pointerdown', (e) => {
     if (tabbar.controller.tracking) return;
     stopMomentum();
@@ -180,6 +293,8 @@ function initApp() {
     root,
     tabbar,
     topbar,
+    settingsControls,
+    switchPage,
   };
 }
 

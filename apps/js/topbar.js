@@ -1,24 +1,18 @@
 /**
- * Real WebGL2 Interactive Regular Liquid Glass Search Pill + Metaball Scroll-Up Button.
- * Uses the exact shared core/ engine & btn/ physics from ../../liquid-glass/:
- *  - GlassMaterialProvider::resolveGlass('regular', ..., 'light')
- *  - Merged sdfUnion(12 pt) GLASS_GROUP_BG + GLASS_GROUP_HIGHLIGHT metaball shaders
- *  - Exact btn.js Spring.fromDurationBounce(0.416, 0.25), ScalePulse, TranslationKick
- *  - Exact FlexController squash/stretch + localized & big touch glow on both items
+ * Real WebGL2 Interactive Regular Liquid Glass Top Bar for the mobile weather app.
+ * Three independent regular interactive light-mode glass controls:
+ *  - Left:   GPS / current location circle button (44x44)
+ *  - Center: Apple Weather–style page-indicator pill (location arrow + dots)
+ *  - Right:  Share + More (•••) capsule button (88x44)
  *
- * When scrolled down (scrollY >= 40), a circular scroll-to-top button with an up-arrow
- * icon splits out of the right side of the search pill via real C^2 smooth-min metaball
- * physics while the search pill springs to a shorter width.
+ * Uses the exact btn/ light-mode Liquid Glass engine from ../../liquid-glass/core/:
+ *  - createWhiteGlassProgram() + drawWhiteGlass() (adaptive 0.85px hairline,
+ *    18px curvature shade, 6px sheen, bevel & ambient rim, dynamic pointer light)
+ *  - Independent FlexController squash/stretch + localized & big touch glow
+ *  - Samples live scrolled weatherScene so all 3 glass controls refract real UI
  */
 
 import { FULLSCREEN_VERTEX_GLSL } from '../../liquid-glass/core/shaders/common.glsl.js';
-import { GLASS_BACKGROUND_FRAG_GLSL } from '../../liquid-glass/core/shaders/glass.glsl.js';
-import {
-  GLASS_GROUP_BG_FRAG_GLSL,
-  GLASS_GROUP_HIGHLIGHT_FRAG_GLSL,
-  MAX_GLASS_GROUP_PLATTERS,
-} from '../../liquid-glass/core/shaders/glassGroup.glsl.js';
-import { SDF_HIGHLIGHT_FRAG_GLSL } from '../../liquid-glass/core/shaders/sdfEffect.glsl.js';
 import {
   BLIT_FRAG_GLSL,
   BINOMIAL_DOWNSAMPLE_FRAG_GLSL,
@@ -40,248 +34,183 @@ import {
   createGlowCoverageTexture,
 } from '../../liquid-glass/core/gl/glow.js';
 import {
-  resolveGlass,
-  HIGHLIGHT_VIBRANCY,
-} from '../../liquid-glass/core/glass/materialProvider.js';
-import { buildGlassBackgroundUniforms } from '../../liquid-glass/core/glass/renderParams.js';
+  createWhiteGlassProgram,
+  drawWhiteGlass,
+} from '../../liquid-glass/core/gl/whiteGlass.js';
 import { FlexController } from '../../liquid-glass/core/math/flex.js';
-import { Spring } from '../../liquid-glass/core/math/spring.js';
-import { ScalePulse, TranslationKick } from '../../liquid-glass/btn/btn.js';
 import { drawWeatherScene } from './weatherScene.js';
 import { getCurrentPalette, getSafeAreaInsets } from './gradient.js';
+import { getSettings } from './settingsState.js';
 
-const SPLIT_GAP = 10;
-const UNION_SMOOTHNESS = 12; // exact NavigationBar / btn/ smoothness (pt)
-const SCROLL_TRIGGER_Y = 40;
+const PAGE_COUNT = 7; // 1 location arrow + 6 dots (matching reference pill)
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function stepScalar(sv, spring, dt) {
-  const st = { position: sv.value, velocity: sv.velocity };
-  spring.update(st, sv.target, dt);
-  sv.value = st.position;
-  sv.velocity = st.velocity;
-  if (Math.abs(sv.value - sv.target) < 0.0001 && Math.abs(sv.velocity) < 0.001) {
-    sv.value = sv.target;
-    sv.velocity = 0;
-    return false;
-  }
-  return true;
+function drawLocationArrowIcon(ctx, cx, cy, size, fillColor) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const s = size / 20;
+  ctx.scale(s, s);
+  ctx.fillStyle = fillColor;
+  ctx.beginPath();
+  // Crisp iOS-style navigation arrow pointing top-right
+  ctx.moveTo(8.2, -8.2);
+  ctx.lineTo(-8.4, -1.3);
+  ctx.lineTo(-1.1, 1.1);
+  ctx.lineTo(1.3, 8.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }
 
-function drawSearchIcon(ctx, cx, cy, color) {
+function drawGpsButtonIcon(ctx, cx, cy, color) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.strokeStyle = color;
-  ctx.lineWidth = 2.0;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.9;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Lens circle
+  // Outer crosshair ring
   ctx.beginPath();
-  ctx.arc(-1.8, -1.8, 6.2, 0, Math.PI * 2);
+  ctx.arc(0, 0, 6.6, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Handle
+  // Inner dot
   ctx.beginPath();
-  ctx.moveTo(2.9, 2.9);
-  ctx.lineTo(7.4, 7.4);
+  ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4 short ticks
+  ctx.beginPath();
+  ctx.moveTo(0, -10.2); ctx.lineTo(0, -6.9);
+  ctx.moveTo(0, 6.9);   ctx.lineTo(0, 10.2);
+  ctx.moveTo(-10.2, 0); ctx.lineTo(-6.9, 0);
+  ctx.moveTo(6.9, 0);   ctx.lineTo(10.2, 0);
   ctx.stroke();
   ctx.restore();
 }
 
-function drawUpArrowIcon(ctx, cx, cy, color, alpha, blurPx) {
-  if (alpha <= 0.01) return;
+function drawShareIcon(ctx, cx, cy, color) {
   ctx.save();
   ctx.translate(cx, cy);
-  if (blurPx > 0.2) {
-    ctx.filter = `blur(${Math.min(4.0, blurPx * 0.4).toFixed(2)}px)`;
-  }
   ctx.strokeStyle = color;
-  ctx.globalAlpha = clamp(alpha, 0, 1);
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 1.9;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Shaft
+  // iOS share tray
   ctx.beginPath();
-  ctx.moveTo(0, 6.5);
-  ctx.lineTo(0, -6.5);
+  ctx.moveTo(-3.6, -2.0);
+  ctx.lineTo(-6.0, -2.0);
+  ctx.quadraticCurveTo(-7.2, -2.0, -7.2, -0.8);
+  ctx.lineTo(-7.2, 6.4);
+  ctx.quadraticCurveTo(-7.2, 7.6, -6.0, 7.6);
+  ctx.lineTo(6.0, 7.6);
+  ctx.quadraticCurveTo(7.2, 7.6, 7.2, 6.4);
+  ctx.lineTo(7.2, -0.8);
+  ctx.quadraticCurveTo(7.2, -2.0, 6.0, -2.0);
+  ctx.lineTo(3.6, -2.0);
   ctx.stroke();
 
-  // Chevron head
+  // Up arrow
   ctx.beginPath();
-  ctx.moveTo(-5.5, -1.2);
-  ctx.lineTo(0, -6.7);
-  ctx.lineTo(5.5, -1.2);
+  ctx.moveTo(0, 2.8);
+  ctx.lineTo(0, -8.2);
+  ctx.moveTo(-3.4, -4.8);
+  ctx.lineTo(0, -8.2);
+  ctx.lineTo(3.4, -4.8);
   ctx.stroke();
-
   ctx.restore();
 }
 
-class SearchBarController {
-  constructor(onScrollTop = null) {
-    this.onScrollTop = onScrollTop;
+function drawMoreDotsIcon(ctx, cx, cy, color) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = color;
+  for (let i = -1; i <= 1; i++) {
+    ctx.beginPath();
+    ctx.arc(i * 6.0, 0, 1.9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function makeFlex() {
+  const f = new FlexController('automatic', 1);
+  f.glowEnabled = true;
+  return f;
+}
+
+class TopBarController {
+  constructor(callbacks = {}) {
+    this.callbacks = callbacks;
     this.width = 390;
-    this.height = 138;
-    this.compact = false;
+    this.height = 128;
+    this.activePage = 0;
 
-    this.fullWidth = 370;
-    this.pillHeight = 48.4;
-    this.topY = 28;
-    this.leftEdge = 10;
-    this.rightEdge = 380;
+    this.items = [
+      { id: 'gps',   x: 16,  y: 28, width: 44,  height: 44, radius: 22, flex: makeFlex() },
+      { id: 'dots',  x: 112, y: 28, width: 152, height: 44, radius: 22, flex: makeFlex() },
+      { id: 'right', x: 286, y: 28, width: 88,  height: 44, radius: 22, flex: makeFlex() },
+    ];
 
-    // Exact btn/ springs
-    this.pillWidth = { value: 370, velocity: 0, target: 370 };
-    this.pillCx = { value: 195, velocity: 0, target: 195 };
-    this.btnCx = { value: 355.8, velocity: 0, target: 355.8 };
-    this.btnScale = { value: 0, velocity: 0, target: 0 };
-    this.btnHide = { value: 1, velocity: 0, target: 1 };
-
-    this.pillPulse = new ScalePulse();
-    this.btnPulse = new ScalePulse();
-    this.pillKick = new TranslationKick();
-    this.btnKick = new TranslationKick();
-
-    this.flex = new FlexController('automatic', 1);
-    this.flex.glowEnabled = true;
-    this.btnFlex = new FlexController('automatic', 1);
-    this.btnFlex.glowEnabled = true;
-
-    this.activeTarget = null; // 'pill' | 'upbtn'
+    this.activeItemId = null;
     this.activePointerId = null;
     this.initialTouch = { x: 0, y: 0 };
     this.lastTimestamp = null;
     this.dirty = true;
   }
 
-  targetsForMode(compact) {
-    const h = this.pillHeight;
-    if (compact) {
-      const w = Math.max(120, this.fullWidth - h - SPLIT_GAP);
-      return {
-        pillW: w,
-        pillCx: this.leftEdge + w * 0.5,
-        btnCx: this.rightEdge - h * 0.5,
-        btnScale: 1,
-        btnHide: 0,
-      };
-    }
-    return {
-      pillW: this.fullWidth,
-      pillCx: (this.leftEdge + this.rightEdge) * 0.5,
-      btnCx: this.rightEdge - h * 0.5,
-      btnScale: 0,
-      btnHide: 1,
-    };
-  }
-
   layout(vw, bandHeight, safeTop) {
     this.width = vw;
     this.height = bandHeight;
 
-    const pillH = 48.4;
-    const pillW = Math.max(200, Math.round(vw * 0.95));
-    const pillX = Math.round((vw - pillW) * 0.5);
-    const topY = Math.round(safeTop + 28);
+    const marginX = 16;
+    const h = 44;
+    const topY = Math.round(safeTop + 18);
 
-    this.fullWidth = pillW;
-    this.pillHeight = pillH;
-    this.topY = topY;
-    this.leftEdge = pillX;
-    this.rightEdge = pillX + pillW;
+    const gpsW = h;
+    const rightW = 88;
+    const rightX = vw - marginX - rightW;
 
-    const t = this.targetsForMode(this.compact);
-    this.pillWidth.target = t.pillW;
-    this.pillWidth.value = t.pillW;
-    this.pillWidth.velocity = 0;
-    this.pillCx.target = t.pillCx;
-    this.pillCx.value = t.pillCx;
-    this.pillCx.velocity = 0;
-    this.btnCx.target = t.btnCx;
-    this.btnCx.value = t.btnCx;
-    this.btnCx.velocity = 0;
-    this.btnScale.target = t.btnScale;
-    this.btnScale.value = t.btnScale;
-    this.btnScale.velocity = 0;
-    this.btnHide.target = t.btnHide;
-    this.btnHide.value = t.btnHide;
-    this.btnHide.velocity = 0;
+    const leftEnd = marginX + gpsW;
+    const availCenter = Math.max(88, rightX - leftEnd - 20);
+    const dotsW = Math.round(Math.min(156, availCenter));
+    const dotsX = Math.round((vw - dotsW) * 0.5);
+
+    const [gps, dots, right] = this.items;
+    gps.x = marginX;  gps.y = topY;   gps.width = gpsW;   gps.height = h; gps.radius = h * 0.5;
+    dots.x = dotsX;   dots.y = topY;  dots.width = dotsW; dots.height = h; dots.radius = h * 0.5;
+    right.x = rightX; right.y = topY; right.width = rightW; right.height = h; right.radius = h * 0.5;
     this.dirty = true;
-  }
-
-  setCompact(nextCompact) {
-    const flag = Boolean(nextCompact);
-    if (flag === this.compact) return false;
-    this.compact = flag;
-
-    const t = this.targetsForMode(flag);
-    this.pillWidth.target = t.pillW;
-    this.pillCx.target = t.pillCx;
-    this.btnCx.target = t.btnCx;
-    this.btnScale.target = t.btnScale;
-    this.btnHide.target = t.btnHide;
-
-    // Exact btn/ ScalePulse + TranslationKick metaball launch impulse
-    const halfSpan = (this.pillHeight + SPLIT_GAP) * 0.5;
-    this.pillPulse.start(true);
-    this.btnPulse.start(true);
-    if (flag) {
-      this.pillKick.start({ x: -halfSpan * 0.45, y: 0 });
-      this.btnKick.start({ x: halfSpan * 0.7, y: 0 });
-    } else {
-      this.pillKick.start({ x: halfSpan * 0.45, y: 0 });
-      this.btnKick.start({ x: -halfSpan * 0.4, y: 0 });
-    }
-
-    this.dirty = true;
-    return true;
   }
 
   hitTest(x, y) {
-    const cy = this.topY + this.pillHeight * 0.5;
-    const h = this.pillHeight;
-
-    // Check companion scroll-up button first when visible
-    if (this.btnScale.value > 0.35) {
-      const r = h * 0.5 + 6;
-      if (Math.hypot(x - this.btnCx.value, y - cy) <= r) {
-        return 'upbtn';
+    for (const it of this.items) {
+      if (x >= it.x - 4 && x <= it.x + it.width + 4 && y >= it.y - 4 && y <= it.y + it.height + 4) {
+        return it;
       }
-    }
-
-    // Check search pill
-    const pw = this.pillWidth.value;
-    const px = this.pillCx.value - pw * 0.5;
-    if (x >= px - 4 && x <= px + pw + 4 && y >= this.topY - 4 && y <= this.topY + h + 4) {
-      return 'pill';
     }
     return null;
   }
 
   handlePointerDown(x, y, pointerId, now) {
-    const target = this.hitTest(x, y);
-    if (!target) return false;
-
-    this.activeTarget = target;
+    const it = this.hitTest(x, y);
+    if (!it) return false;
+    this.activeItemId = it.id;
     this.activePointerId = pointerId;
     this.initialTouch = { x, y };
 
-    const isBtn = target === 'upbtn';
-    const fx = isBtn ? this.btnFlex : this.flex;
-    const w = isBtn ? this.pillHeight : this.pillWidth.value;
-    const cx = isBtn ? this.btnCx.value : this.pillCx.value;
-    const left = cx - w * 0.5;
-
-    fx.activate();
-    fx.translation = { x: 0, y: 0 };
-    fx.internalTranslation = { x: 0, y: 0 };
-    fx.showGlow({
-      x: clamp(x - left, 0, w),
-      y: clamp(y - this.topY, 0, this.pillHeight),
+    it.flex.activate();
+    it.flex.translation = { x: 0, y: 0 };
+    it.flex.internalTranslation = { x: 0, y: 0 };
+    it.flex.showGlow({
+      x: clamp(x - it.x, 0, it.width),
+      y: clamp(y - it.y, 0, it.height),
     });
 
     if (this.lastTimestamp == null || now - this.lastTimestamp > 0.1) {
@@ -292,39 +221,43 @@ class SearchBarController {
   }
 
   handlePointerMove(x, y, pointerId) {
-    if (this.activePointerId == null || pointerId !== this.activePointerId || !this.activeTarget) return;
-    const isBtn = this.activeTarget === 'upbtn';
-    const fx = isBtn ? this.btnFlex : this.flex;
-    const w = isBtn ? this.pillHeight : this.pillWidth.value;
-    const h = this.pillHeight;
-    const left = (isBtn ? this.btnCx.value : this.pillCx.value) - w * 0.5;
-    const cx = clamp(x, left, left + w);
-    const cy = clamp(y, this.topY, this.topY + h);
-    const ix = clamp(this.initialTouch.x, left, left + w);
-    const iy = clamp(this.initialTouch.y, this.topY, this.topY + h);
-
-    fx.translation = { x: (x - this.initialTouch.x) * 0.25, y: (y - this.initialTouch.y) * 0.25 };
-    fx.internalTranslation = { x: (cx - ix) * 0.25, y: (cy - iy) * 0.25 };
+    if (!this.activeItemId || pointerId !== this.activePointerId) return;
+    const it = this.items.find((i) => i.id === this.activeItemId);
+    if (!it) return;
+    const cx = clamp(x, it.x, it.x + it.width);
+    const cy = clamp(y, it.y, it.y + it.height);
+    const ix = clamp(this.initialTouch.x, it.x, it.x + it.width);
+    const iy = clamp(this.initialTouch.y, it.y, it.y + it.height);
+    it.flex.translation = { x: (x - this.initialTouch.x) * 0.25, y: (y - this.initialTouch.y) * 0.25 };
+    it.flex.internalTranslation = { x: (cx - ix) * 0.25, y: (cy - iy) * 0.25 };
     const dist = Math.hypot(x - this.initialTouch.x, y - this.initialTouch.y);
-    fx.setGlowContact({ x: cx - left, y: cy - this.topY }, dist > 50);
+    it.flex.setGlowContact({ x: cx - it.x, y: cy - it.y }, dist > 50);
     this.dirty = true;
   }
 
   handlePointerUp(x, y, pointerId, cancelled = false) {
-    if (this.activePointerId == null || pointerId !== this.activePointerId) return;
-    const target = this.activeTarget;
-    this.flex.deactivate();
-    this.btnFlex.deactivate();
-    this.activeTarget = null;
+    if (!this.activeItemId || pointerId !== this.activePointerId) return;
+    const it = this.items.find((i) => i.id === this.activeItemId);
+    if (it) it.flex.deactivate();
+    const id = this.activeItemId;
+    this.activeItemId = null;
     this.activePointerId = null;
 
-    if (
-      !cancelled &&
-      target === 'upbtn' &&
-      Math.hypot(x - this.initialTouch.x, y - this.initialTouch.y) < 36
-    ) {
-      if (typeof this.onScrollTop === 'function') {
-        this.onScrollTop();
+    if (!cancelled && it && Math.hypot(x - this.initialTouch.x, y - this.initialTouch.y) < 32) {
+      if (id === 'gps') {
+        this.activePage = 0;
+        this.callbacks.onLocation?.();
+      } else if (id === 'dots') {
+        const rel = clamp((x - it.x - 16) / Math.max(1, it.width - 32), 0, 1);
+        const idx = Math.round(rel * (PAGE_COUNT - 1));
+        this.activePage = idx;
+        this.callbacks.onPageChange?.(idx);
+      } else if (id === 'right') {
+        if (x < it.x + it.width * 0.5) {
+          this.callbacks.onShare?.();
+        } else {
+          this.callbacks.onMore?.();
+        }
       }
     }
     this.dirty = true;
@@ -335,102 +268,42 @@ class SearchBarController {
     const dt = Math.max(0, Math.min(0.05, timestamp - this.lastTimestamp));
     this.lastTimestamp = timestamp;
 
-    // Slightly relaxed btn/ geometry & appearance springs for a smoother metaball morph
-    const geomSp = Spring.fromDurationBounce(0.58, 0.22);
-    const appSp = Spring.fromDurationBounce(0.46, 0.0);
-
     let active = false;
-    if (stepScalar(this.pillWidth, geomSp, dt)) active = true;
-    if (stepScalar(this.pillCx, geomSp, dt)) active = true;
-    if (stepScalar(this.btnCx, geomSp, dt)) active = true;
-    if (stepScalar(this.btnScale, geomSp, dt)) active = true;
-    if (stepScalar(this.btnHide, appSp, dt)) active = true;
-
-    if (this.pillPulse.advance(dt)) active = true;
-    if (this.btnPulse.advance(dt)) active = true;
-    if (this.pillKick.advance(dt)) active = true;
-    if (this.btnKick.advance(dt)) active = true;
-
-    if (!this.flex.advance({ width: this.pillWidth.value, height: this.pillHeight }, dt, timestamp, null).settled) {
-      active = true;
+    for (const it of this.items) {
+      if (!it.flex.advance({ width: it.width, height: it.height }, dt, timestamp, null).settled) {
+        active = true;
+      }
     }
-    if (!this.btnFlex.advance({ width: this.pillHeight, height: this.pillHeight }, dt, timestamp, null).settled) {
-      active = true;
-    }
-
     const keepGoing = active || this.dirty;
     this.dirty = false;
     return keepGoing;
   }
 
   getRenderState() {
-    const h = this.pillHeight;
-    const baseCy = this.topY + h * 0.5;
-
-    // Main search pill
-    const pw = Math.max(h, this.pillWidth.value);
-    const pf = this.flex.output();
-    const pk = this.pillKick.translation();
-    const psx = pf.scale.x * this.pillPulse.scale(0, pw);
-    const psy = pf.scale.y * this.pillPulse.scale(1, h);
-    const pcx = this.pillCx.value + pk.x + pf.translation.x * pf.scale.x;
-    const pcy = baseCy + pk.y + pf.translation.y * pf.scale.y;
-    const pDrawW = pw * psx;
-    const pDrawH = h * psy;
-
-    const pill = {
-      id: 'search-pill',
-      x: this.pillCx.value - pw * 0.5,
-      y: this.topY,
-      width: pw,
-      height: h,
-      cx: pcx,
-      cy: pcy,
-      drawW: pDrawW,
-      drawH: pDrawH,
-      drawRadius: Math.min(pDrawW, pDrawH) * 0.5,
-      flex: { scale: { x: psx, y: psy }, translation: pf.translation },
-      glow: this.flex.glowOutput({ width: pw, height: h }),
+    return {
+      activePage: this.activePage,
+      items: this.items.map((it) => {
+        const f = it.flex.output();
+        const cx = it.x + it.width * 0.5 + f.translation.x * f.scale.x;
+        const cy = it.y + it.height * 0.5 + f.translation.y * f.scale.y;
+        const w = it.width * f.scale.x;
+        const h = it.height * f.scale.y;
+        return {
+          ...it,
+          cx,
+          cy,
+          drawW: w,
+          drawH: h,
+          drawRadius: Math.min(w, h) * 0.5,
+          flex: f,
+          glow: it.flex.glowOutput({ width: it.width, height: it.height }),
+        };
+      }),
     };
-
-    // Companion scroll-up circle button (metaball-splits out from right end)
-    let upBtn = null;
-    if (this.btnScale.value > 0.02) {
-      const bf = this.btnFlex.output();
-      const bk = this.btnKick.translation();
-      const bs = Math.max(0.01, this.btnScale.value);
-      const bsx = bf.scale.x * this.btnPulse.scale(0, h) * bs;
-      const bsy = bf.scale.y * this.btnPulse.scale(1, h) * bs;
-      const bcx = this.btnCx.value + bk.x + bf.translation.x * bf.scale.x;
-      const bcy = baseCy + bk.y + bf.translation.y * bf.scale.y;
-      const bDrawW = h * bsx;
-      const bDrawH = h * bsy;
-      const hideAmt = clamp(this.btnHide.value, 0, 1);
-      const pulseBlur = this.btnPulse.blurRadius();
-      upBtn = {
-        id: 'scroll-up-btn',
-        x: this.btnCx.value - h * 0.5,
-        y: this.topY,
-        width: h,
-        height: h,
-        cx: bcx,
-        cy: bcy,
-        drawW: bDrawW,
-        drawH: bDrawH,
-        drawRadius: Math.min(bDrawW, bDrawH) * 0.5,
-        scale: bs,
-        opacity: 1 - hideAmt,
-        blur: Math.hypot(pulseBlur, 10 * hideAmt),
-        flex: { scale: { x: bsx, y: bsy }, translation: bf.translation },
-        glow: this.btnFlex.glowOutput({ width: h, height: h }),
-      };
-    }
-
-    return { pill, upBtn, unionSmoothness: UNION_SMOOTHNESS };
   }
 }
 
-class SearchBarGLPipeline {
+class TopBarGLPipeline {
   constructor(canvas) {
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', {
@@ -447,12 +320,10 @@ class SearchBarGLPipeline {
     gl.bindVertexArray(this.vao);
 
     this.progBlit = createProgram(gl, FULLSCREEN_VERTEX_GLSL, BLIT_FRAG_GLSL, 'tbBlit');
-    this.progGlassBg = createProgram(gl, FULLSCREEN_VERTEX_GLSL, GLASS_BACKGROUND_FRAG_GLSL, 'tbGlassBg');
-    this.progHighlight = createProgram(gl, FULLSCREEN_VERTEX_GLSL, SDF_HIGHLIGHT_FRAG_GLSL, 'tbHighlight');
-    this.progGroupBg = createProgram(gl, FULLSCREEN_VERTEX_GLSL, GLASS_GROUP_BG_FRAG_GLSL, 'tbGroupBg');
-    this.progGroupHl = createProgram(gl, FULLSCREEN_VERTEX_GLSL, GLASS_GROUP_HIGHLIGHT_FRAG_GLSL, 'tbGroupHl');
+    this.progWhiteGlass = createWhiteGlassProgram(gl, 'tbWhiteGlass');
     this.progGlow = createProgram(gl, FULLSCREEN_VERTEX_GLSL, FLEX_GLOW_FRAG_GLSL, 'tbGlow');
     this.progDownsample = createProgram(gl, FULLSCREEN_VERTEX_GLSL, BINOMIAL_DOWNSAMPLE_FRAG_GLSL, 'tbDownsample');
+    this.pointer = null;
 
     this.rtBackdrop = createRenderTarget(gl, 2, 2, true);
     this.rtSurface = createRenderTarget(gl, 2, 2, false);
@@ -461,9 +332,6 @@ class SearchBarGLPipeline {
     this.glowCoverageTex = createGlowCoverageTexture(gl);
     this.bigGlowMatrix = makeBigGlowMatrix();
     this.littleGlowMatrixLight = makeLittleGlowMatrix(false);
-
-    this.rectBuf = new Float32Array(MAX_GLASS_GROUP_PLATTERS * 4);
-    this.radiiBuf = new Float32Array(MAX_GLASS_GROUP_PLATTERS);
 
     this.backdropCanvas = document.createElement('canvas');
     this.backdropCtx = this.backdropCanvas.getContext('2d');
@@ -545,7 +413,7 @@ class SearchBarGLPipeline {
     gl.scissor(rect.x, rect.y, rect.w, rect.h);
   }
 
-  itemDirtyRect(item, padPt = 38) {
+  itemDirtyRect(item, padPt = 36) {
     const pw = this.rtBackdrop.width;
     const ph = this.rtBackdrop.height;
     const x0 = Math.max(0, Math.floor((item.cx - item.drawW * 0.5 - padPt) * this.dpr));
@@ -553,17 +421,6 @@ class SearchBarGLPipeline {
     const glY0 = Math.max(0, ph - Math.ceil((item.cy + item.drawH * 0.5 + padPt) * this.dpr));
     const glY1 = Math.min(ph, ph - Math.floor((item.cy - item.drawH * 0.5 - padPt) * this.dpr));
     return { x: x0, y: glY0, w: Math.max(1, x1 - x0), h: Math.max(1, glY1 - glY0) };
-  }
-
-  unionRects(a, b) {
-    if (!a) return b;
-    const pw = this.rtBackdrop.width;
-    const ph = this.rtBackdrop.height;
-    const x0 = Math.max(0, Math.min(a.x, b.x));
-    const y0 = Math.max(0, Math.min(a.y, b.y));
-    const x1 = Math.min(pw, Math.max(a.x + a.w, b.x + b.w));
-    const y1 = Math.min(ph, Math.max(a.y + a.h, b.y + b.h));
-    return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
   }
 
   drawFullscreenQuad() {
@@ -632,181 +489,60 @@ class SearchBarGLPipeline {
     drawLoc(item.glow.little);
   }
 
-  drawGlassGroup(state) {
-    const { pill, upBtn, unionSmoothness } = state;
+  drawSingleGlass(item) {
     const gl = this.gl;
-    const pw = this.rtBackdrop.width;
-    const ph = this.rtBackdrop.height;
-    const glass = resolveGlass('regular', { width: pill.height, height: pill.height }, 'light', this.dpr);
-    const params = buildGlassBackgroundUniforms(glass, pw, ph, this.dpr, true);
+    const rect = this.itemDirtyRect(item);
 
-    let rect = this.itemDirtyRect(pill);
-    if (upBtn) rect = this.unionRects(rect, this.itemDirtyRect(upBtn));
+    // Exact btn/ pointer-reactive directional light for whiteGlass light mode
+    let light = [0.0, -1.0];
+    if (this.pointer && Number.isFinite(this.pointer.x) && Number.isFinite(this.pointer.y)) {
+      const dx = this.pointer.x - item.cx;
+      const dy = this.pointer.y - item.cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1) {
+        const blend = Math.min(1, dist / 180);
+        const nx = dx / dist;
+        const ny = dy / dist;
+        light = [nx * blend, -1.0 * (1 - blend) + ny * blend];
+      }
+    }
+
+    const s = getSettings();
+    const isClear = s.glassVariant === 'clear';
+    const intensity = s.glassIntensity ?? 0.72;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.rtSurface.fbo);
     this.applyScissor(rect);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    drawWhiteGlass(gl, this.progWhiteGlass, {
+      width: this.width,
+      height: this.height,
+      dpr: this.dpr,
+      items: [{
+        cx: item.cx,
+        cy: item.cy,
+        halfW: item.drawW * 0.5,
+        halfH: item.drawH * 0.5,
+        radius: item.drawRadius,
+      }],
+      dark: false,
+      clear: isClear,
+      shadowY: 7.0,
+      shadowSigma: 5.5,
+      shadowAlpha: 0.03 + intensity * 0.06,
+      light,
+      sourceTex: this.rtBackdrop.texture,
+      backdropTex: this.rtBackdrop.texture,
+      vao: this.vao,
+    });
 
-    if (upBtn) {
-      // Exact btn/ merged sdfUnion(12 pt) metaball glass group!
-      this.rectBuf.fill(0);
-      this.radiiBuf.fill(0);
-      this.rectBuf[0] = pill.cx;
-      this.rectBuf[1] = pill.cy;
-      this.rectBuf[2] = Math.max(0.5, pill.drawW * 0.5);
-      this.rectBuf[3] = Math.max(0.5, pill.drawH * 0.5);
-      this.radiiBuf[0] = pill.drawRadius;
-
-      this.rectBuf[4] = upBtn.cx;
-      this.rectBuf[5] = upBtn.cy;
-      this.rectBuf[6] = Math.max(0.5, upBtn.drawW * 0.5);
-      this.rectBuf[7] = Math.max(0.5, upBtn.drawH * 0.5);
-      this.radiiBuf[1] = upBtn.drawRadius;
-
-      const ub = this.progGroupBg.uniforms;
-      gl.useProgram(this.progGroupBg.program);
-      gl.uniform2f(ub.uViewportSize, this.width, this.height);
-      gl.uniform1f(ub.uOvalization, glass.gradientOvalization);
-      gl.uniform1f(ub.uOpacity, 1.0);
-      gl.uniform1i(ub.uCount, 2);
-      gl.uniform4fv(ub['uRects[0]'], this.rectBuf);
-      gl.uniform1fv(ub['uRadii[0]'], this.radiiBuf);
-      gl.uniform1f(ub.uSmoothness, unionSmoothness);
-      gl.uniform4fv(ub.uUvMatrix, params.uvMatrix);
-      gl.uniform4fv(ub.uRefraction, params.refraction);
-      gl.uniform4fv(ub.uOuterAndBlur, params.outerAndBlur);
-      gl.uniform4fv(ub.uBlurDistances, params.blurDistances);
-      gl.uniform4fv(ub.uBlurWidths, params.blurWidths);
-      gl.uniform4fv(ub.uBlurFill, params.blurFill);
-      gl.uniform4fv(ub.uFaceMatrix0, params.faceMatrix0);
-      gl.uniform4fv(ub.uFaceMatrix1, params.faceMatrix1);
-      gl.uniform4fv(ub.uFaceMatrix2, params.faceMatrix2);
-      gl.uniform4fv(ub.uFaceAndClamp, params.faceAndClamp);
-      gl.uniform4fv(ub.uBleedMatrix0, params.bleedMatrix0);
-      gl.uniform4fv(ub.uBleedMatrix1, params.bleedMatrix1);
-      gl.uniform4fv(ub.uBleedMatrix2, params.bleedMatrix2);
-      gl.uniform4fv(ub.uBleedParams, params.bleedParams);
-      gl.uniform4fv(ub.uBleedBand, params.bleedBand);
-      gl.uniform4fv(ub.uDispersion, params.dispersion);
-      gl.uniform4fv(ub.uDirections, params.directions);
-      gl.uniform4fv(ub.uRimGeometry, params.rimGeometry);
-      gl.uniform4fv(ub.uRimStyle, params.rimStyle);
-      gl.uniform4fv(ub.uRingGeometry, params.ringGeometry);
-      gl.uniform4fv(ub.uRingStyle, params.ringStyle);
-      gl.uniform4fv(ub.uShadowGeometry, params.shadowGeometry);
-      gl.uniform4fv(ub.uShadowBackdrop, params.shadowBackdrop);
-      gl.uniform4fv(ub.uShadowMatrix0, params.shadowMatrix0);
-      gl.uniform4fv(ub.uShadowMatrix1, params.shadowMatrix1);
-      gl.uniform4fv(ub.uShadowMatrix2, params.shadowMatrix2);
-      gl.uniform4fv(ub.uShadowBlend, params.shadowBlend);
-      gl.uniform4fv(ub.uToneHold, params.toneHold);
-      gl.uniform1i(ub.uFlags, params.flags);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.rtBackdrop.texture);
-      gl.uniform1i(ub.uSource, 0);
-      this.drawFullscreenQuad();
-
-      this.copyFboRect(this.rtSurface.fbo, this.rtScratch.fbo, rect);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.rtSurface.fbo);
-      this.applyScissor(rect);
-      const uh = this.progGroupHl.uniforms;
-      gl.useProgram(this.progGroupHl.program);
-      gl.uniform2f(uh.uViewportSize, this.width, this.height);
-      gl.uniform1f(uh.uOvalization, glass.gradientOvalization);
-      gl.uniform1f(uh.uHighlightSpread, glass.highlightSpread);
-      gl.uniform1f(uh.uOpacity, 1.0);
-      gl.uniform1i(uh.uCount, 2);
-      gl.uniform4fv(uh['uRects[0]'], this.rectBuf);
-      gl.uniform1fv(uh['uRadii[0]'], this.radiiBuf);
-      gl.uniform1f(uh.uSmoothness, unionSmoothness);
-      gl.uniform4f(uh.uColorRow0, HIGHLIGHT_VIBRANCY[0], HIGHLIGHT_VIBRANCY[1], HIGHLIGHT_VIBRANCY[2], 0);
-      gl.uniform4f(uh.uColorRow1, HIGHLIGHT_VIBRANCY[5], HIGHLIGHT_VIBRANCY[6], HIGHLIGHT_VIBRANCY[7], 0);
-      gl.uniform4f(uh.uColorRow2, HIGHLIGHT_VIBRANCY[10], HIGHLIGHT_VIBRANCY[11], HIGHLIGHT_VIBRANCY[12], 0);
-      gl.uniform1f(uh.uBias, HIGHLIGHT_VIBRANCY[4]);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.rtScratch.texture);
-      gl.uniform1i(uh.uBackdrop, 0);
-      this.drawFullscreenQuad();
-
-      this.drawGlow(pill, rect);
-      this.drawGlow(upBtn, rect);
-    } else {
-      const u = this.progGlassBg.uniforms;
-      gl.useProgram(this.progGlassBg.program);
-      gl.uniform2f(u.uViewportSize, this.width, this.height);
-      gl.uniform1f(u.uOvalization, glass.gradientOvalization);
-      gl.uniform1f(u.uOpacity, 1.0);
-      gl.uniform4fv(u.uUvMatrix, params.uvMatrix);
-      gl.uniform4fv(u.uRefraction, params.refraction);
-      gl.uniform4fv(u.uOuterAndBlur, params.outerAndBlur);
-      gl.uniform4fv(u.uBlurDistances, params.blurDistances);
-      gl.uniform4fv(u.uBlurWidths, params.blurWidths);
-      gl.uniform4fv(u.uBlurFill, params.blurFill);
-      gl.uniform4fv(u.uFaceMatrix0, params.faceMatrix0);
-      gl.uniform4fv(u.uFaceMatrix1, params.faceMatrix1);
-      gl.uniform4fv(u.uFaceMatrix2, params.faceMatrix2);
-      gl.uniform4fv(u.uFaceAndClamp, params.faceAndClamp);
-      gl.uniform4fv(u.uBleedMatrix0, params.bleedMatrix0);
-      gl.uniform4fv(u.uBleedMatrix1, params.bleedMatrix1);
-      gl.uniform4fv(u.uBleedMatrix2, params.bleedMatrix2);
-      gl.uniform4fv(u.uBleedParams, params.bleedParams);
-      gl.uniform4fv(u.uBleedBand, params.bleedBand);
-      gl.uniform4fv(u.uDispersion, params.dispersion);
-      gl.uniform4fv(u.uDirections, params.directions);
-      gl.uniform4fv(u.uRimGeometry, params.rimGeometry);
-      gl.uniform4fv(u.uRimStyle, params.rimStyle);
-      gl.uniform4fv(u.uRingGeometry, params.ringGeometry);
-      gl.uniform4fv(u.uRingStyle, params.ringStyle);
-      gl.uniform4fv(u.uShadowGeometry, params.shadowGeometry);
-      gl.uniform4fv(u.uShadowBackdrop, params.shadowBackdrop);
-      gl.uniform4fv(u.uShadowMatrix0, params.shadowMatrix0);
-      gl.uniform4fv(u.uShadowMatrix1, params.shadowMatrix1);
-      gl.uniform4fv(u.uShadowMatrix2, params.shadowMatrix2);
-      gl.uniform4fv(u.uShadowBlend, params.shadowBlend);
-      gl.uniform4fv(u.uToneHold, params.toneHold);
-      gl.uniform1i(u.uFlags, params.flags);
-      gl.uniform2f(u.uCenter, pill.cx, pill.cy);
-      gl.uniform2f(u.uHalfSize, pill.drawW * 0.5, pill.drawH * 0.5);
-      gl.uniform1f(u.uCornerRadius, pill.drawRadius);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.rtBackdrop.texture);
-      gl.uniform1i(u.uSource, 0);
-      this.drawFullscreenQuad();
-
-      this.copyFboRect(this.rtSurface.fbo, this.rtScratch.fbo, rect);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.rtSurface.fbo);
-      this.applyScissor(rect);
-      const uh = this.progHighlight.uniforms;
-      gl.useProgram(this.progHighlight.program);
-      gl.uniform2f(uh.uViewportSize, this.width, this.height);
-      gl.uniform2f(uh.uCenter, pill.cx, pill.cy);
-      gl.uniform2f(uh.uHalfSize, pill.drawW * 0.5, pill.drawH * 0.5);
-      gl.uniform1f(uh.uCornerRadius, pill.drawRadius);
-      gl.uniform1f(uh.uOvalization, glass.gradientOvalization);
-      gl.uniform1f(uh.uHighlightSpread, glass.highlightSpread);
-      gl.uniform1f(uh.uOpacity, 1.0);
-      gl.uniform4f(uh.uColorRow0, HIGHLIGHT_VIBRANCY[0], HIGHLIGHT_VIBRANCY[1], HIGHLIGHT_VIBRANCY[2], 0);
-      gl.uniform4f(uh.uColorRow1, HIGHLIGHT_VIBRANCY[5], HIGHLIGHT_VIBRANCY[6], HIGHLIGHT_VIBRANCY[7], 0);
-      gl.uniform4f(uh.uColorRow2, HIGHLIGHT_VIBRANCY[10], HIGHLIGHT_VIBRANCY[11], HIGHLIGHT_VIBRANCY[12], 0);
-      gl.uniform1f(uh.uBias, HIGHLIGHT_VIBRANCY[4]);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.rtScratch.texture);
-      gl.uniform1i(uh.uBackdrop, 0);
-      this.drawFullscreenQuad();
-
-      this.drawGlow(pill, rect);
-    }
-
+    this.drawGlow(item, rect);
     gl.disable(gl.SCISSOR_TEST);
   }
 
   renderOverlay(state) {
-    const { pill, upBtn } = state;
-    const btnKey = upBtn
-      ? `${upBtn.cx.toFixed(1)},${upBtn.cy.toFixed(1)},${upBtn.scale.toFixed(3)},${upBtn.opacity.toFixed(3)},${upBtn.blur.toFixed(2)}`
-      : 'none';
-    const key = `${this.width}|${this.height}|${this.dpr}|${pill.cx.toFixed(1)},${pill.cy.toFixed(1)},${pill.drawW.toFixed(1)},${pill.flex.scale.x.toFixed(3)},${pill.flex.scale.y.toFixed(3)}|${btnKey}`;
+    const { items, activePage } = state;
+    const key = `${this.width}|${this.height}|${this.dpr}|${activePage}|` +
+      items.map((it) => `${it.cx.toFixed(1)},${it.cy.toFixed(1)},${it.drawW.toFixed(1)},${it.flex.scale.x.toFixed(3)},${it.flex.scale.y.toFixed(3)}`).join('|');
     if (key === this.lastOverlayKey) return;
     this.lastOverlayKey = key;
 
@@ -822,19 +558,40 @@ class SearchBarGLPipeline {
     ctx.clearRect(0, 0, pw, ph);
     ctx.scale(this.dpr, this.dpr);
 
-    // Search magnifying glass icon inside pill
-    ctx.save();
-    ctx.translate(pill.cx, pill.cy);
-    ctx.scale(pill.flex.scale.x, pill.flex.scale.y);
-    drawSearchIcon(ctx, -pill.width * 0.5 + 24, 0, 'rgba(0, 0, 0, 0.55)');
-    ctx.restore();
+    const ink = 'rgba(34, 25, 43, 0.86)';
+    const muted = 'rgba(34, 25, 43, 0.28)';
 
-    // Up-arrow SVG icon inside companion scroll-up button
-    if (upBtn && upBtn.opacity > 0.01) {
+    for (const it of items) {
       ctx.save();
-      ctx.translate(upBtn.cx, upBtn.cy);
-      ctx.scale(upBtn.flex.scale.x, upBtn.flex.scale.y);
-      drawUpArrowIcon(ctx, 0, 0, 'rgba(0, 0, 0, 0.78)', upBtn.opacity, upBtn.blur);
+      ctx.translate(it.cx, it.cy);
+      ctx.scale(it.flex.scale.x, it.flex.scale.y);
+
+      if (it.id === 'gps') {
+        drawGpsButtonIcon(ctx, 0, 0, ink);
+      } else if (it.id === 'dots') {
+        const span = Math.max(80, it.width - 34);
+        const startX = -span * 0.5;
+        const step = span / (PAGE_COUNT - 1);
+        for (let i = 0; i < PAGE_COUNT; i++) {
+          const x = startX + i * step;
+          const isActive = i === activePage;
+          if (i === 0) {
+            drawLocationArrowIcon(ctx, x, 0, isActive ? 12 : 10.5, isActive ? '#22192B' : muted);
+          } else {
+            // Subtle trailing dot taper like the Apple Weather pill
+            const r = isActive ? 3.5 : i === PAGE_COUNT - 1 ? 2.1 : i === PAGE_COUNT - 2 ? 2.6 : 3.0;
+            ctx.fillStyle = isActive ? '#22192B' : muted;
+            ctx.beginPath();
+            ctx.arc(x, 0, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else if (it.id === 'right') {
+        // Share icon on left half + More (•••) on right half
+        drawShareIcon(ctx, -it.width * 0.24, -0.5, ink);
+        drawMoreDotsIcon(ctx, it.width * 0.24, 0, ink);
+      }
+
       ctx.restore();
     }
 
@@ -843,7 +600,7 @@ class SearchBarGLPipeline {
   }
 
   render(state) {
-    if (!state || !state.pill) return;
+    if (!state || !state.items) return;
     const gl = this.gl;
     if (this.backdropDirty) this.updateBackdrop();
 
@@ -856,7 +613,9 @@ class SearchBarGLPipeline {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    this.drawGlassGroup(state);
+    for (const it of state.items) {
+      this.drawSingleGlass(it);
+    }
     this.renderOverlay(state);
 
     gl.disable(gl.SCISSOR_TEST);
@@ -872,43 +631,33 @@ class SearchBarGLPipeline {
   }
 }
 
-export function mountAppTopBar(canvas, onSearch = null, onScrollTop = null) {
-  const controller = new SearchBarController(onScrollTop);
-  const pipeline = new SearchBarGLPipeline(canvas);
-
-  const searchOverlay = document.getElementById('search-pill-overlay');
-  const searchInput = document.getElementById('search-pill-input');
-  const searchClear = document.getElementById('search-pill-clear');
-
-  function syncOverlay(state) {
-    if (!searchOverlay || !state || !state.pill) return;
-    const p = state.pill;
-    searchOverlay.style.left = `${p.x.toFixed(2)}px`;
-    searchOverlay.style.top = `${p.y.toFixed(2)}px`;
-    searchOverlay.style.width = `${p.width.toFixed(2)}px`;
-    searchOverlay.style.height = `${p.height.toFixed(2)}px`;
-    const tx = p.flex.translation.x * p.flex.scale.x;
-    const ty = p.flex.translation.y * p.flex.scale.y;
-    searchOverlay.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${p.flex.scale.x.toFixed(4)}, ${p.flex.scale.y.toFixed(4)})`;
-  }
+export function mountAppTopBar(canvas, callbacks = {}) {
+  const controller = new TopBarController(callbacks);
+  const pipeline = new TopBarGLPipeline(canvas);
 
   let rafId = 0;
+  let visible = true;
+  let needsResize = false;
+  let lastHoverX = -999;
+  let lastHoverY = -999;
+
   function renderFrame() {
     rafId = 0;
+    if (!visible) return;
     const keepGoing = controller.step(performance.now() * 0.001);
-    const state = controller.getRenderState();
-    pipeline.render(state);
-    syncOverlay(state);
+    pipeline.render(controller.getRenderState());
     if (keepGoing) rafId = requestAnimationFrame(renderFrame);
   }
 
   function requestFrame() {
     controller.dirty = true;
+    if (!visible) return;
     if (!rafId) rafId = requestAnimationFrame(renderFrame);
   }
 
   function flushFrame() {
     controller.dirty = true;
+    if (!visible) return;
     if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = 0;
@@ -917,11 +666,16 @@ export function mountAppTopBar(canvas, onSearch = null, onScrollTop = null) {
   }
 
   function handleResize() {
+    if (!visible) {
+      needsResize = true;
+      return;
+    }
+    needsResize = false;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const { top: safeTop } = getSafeAreaInsets();
-    const bandHeight = Math.round(safeTop + 138);
+    const bandHeight = Math.round(safeTop + 116);
     canvas.style.height = `${bandHeight}px`;
     pipeline.resize(vw, bandHeight, vh, dpr);
     controller.layout(vw, bandHeight, safeTop);
@@ -934,7 +688,6 @@ export function mountAppTopBar(canvas, onSearch = null, onScrollTop = null) {
   }
   handleResize();
 
-  // Trigger real glass flex, glow & button tap
   const onDown = (e) => {
     const rect = canvas.getBoundingClientRect();
     if (controller.handlePointerDown(e.clientX - rect.left, e.clientY - rect.top, e.pointerId, performance.now() * 0.001)) {
@@ -942,9 +695,25 @@ export function mountAppTopBar(canvas, onSearch = null, onScrollTop = null) {
     }
   };
   const onMove = (e) => {
-    if (controller.activePointerId == null) return;
+    if (!visible) return;
     const rect = canvas.getBoundingClientRect();
-    controller.handlePointerMove(e.clientX - rect.left, e.clientY - rect.top, e.pointerId);
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    pipeline.pointer = { x, y };
+    if (controller.activePointerId != null) {
+      controller.handlePointerMove(x, y, e.pointerId);
+      requestFrame();
+    } else if (y <= pipeline.height && Math.hypot(x - lastHoverX, y - lastHoverY) > 1.5) {
+      lastHoverX = x;
+      lastHoverY = y;
+      requestFrame();
+    }
+  };
+  const onLeave = () => {
+    if (!visible) return;
+    pipeline.pointer = null;
+    lastHoverX = -999;
+    lastHoverY = -999;
     requestFrame();
   };
   const onUp = (e) => {
@@ -960,48 +729,11 @@ export function mountAppTopBar(canvas, onSearch = null, onScrollTop = null) {
     requestFrame();
   };
 
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointerleave', onLeave);
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onCancel);
-  canvas.addEventListener('pointerdown', onDown);
-
-  if (searchOverlay) {
-    searchOverlay.addEventListener('pointerdown', onDown);
-  }
-
-  if (searchInput) {
-    const syncClear = () => {
-      if (searchClear) {
-        searchClear.hidden = searchInput.value.length === 0;
-      }
-    };
-    searchInput.addEventListener('input', () => {
-      syncClear();
-      if (typeof onSearch === 'function') {
-        onSearch(searchInput.value);
-      }
-    });
-    searchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        searchInput.blur();
-        if (typeof onSearch === 'function') {
-          onSearch(searchInput.value);
-        }
-      }
-    });
-    if (searchClear) {
-      searchClear.addEventListener('click', (e) => {
-        e.stopPropagation();
-        searchInput.value = '';
-        syncClear();
-        searchInput.focus();
-        if (typeof onSearch === 'function') {
-          onSearch('');
-        }
-      });
-    }
-    syncClear();
-  }
 
   return {
     controller,
@@ -1012,19 +744,27 @@ export function mountAppTopBar(canvas, onSearch = null, onScrollTop = null) {
       requestFrame();
     },
     setScrollY(scrollY) {
-      const changedScroll = Math.abs(scrollY - pipeline.scrollY) >= 0.01;
-      const changedCompact = controller.setCompact(scrollY >= SCROLL_TRIGGER_Y);
-      if (changedScroll) {
-        pipeline.scrollY = scrollY;
+      if (Math.abs(scrollY - pipeline.scrollY) < 0.01) return;
+      pipeline.scrollY = scrollY;
+      pipeline.backdropDirty = true;
+      requestFrame();
+    },
+    setVisible(flag) {
+      visible = Boolean(flag);
+      canvas.style.display = visible ? 'block' : 'none';
+      if (visible) {
+        if (needsResize) handleResize();
         pipeline.backdropDirty = true;
-      }
-      if (changedScroll || changedCompact) {
         requestFrame();
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
       }
     },
     destroy() {
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      canvas.removeEventListener('pointerleave', onLeave);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);

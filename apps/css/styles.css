@@ -103,7 +103,7 @@ body {
   touch-action: none;
 }
 
-/* Top bar WebGL2 canvas (transparent outside glass search pill) */
+/* Top bar WebGL2 canvas (transparent outside glass controls) */
 .topbar-canvas {
   position: fixed;
   top: 0;
@@ -112,6 +112,17 @@ body {
   height: calc(138px + var(--safe-top));
   display: block;
   z-index: 5;
+  touch-action: none;
+}
+
+/* Settings WebGL2 interactive glass controls canvas (above TabBar reserved area) */
+.settings-canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  display: none;
+  z-index: 4;
   touch-action: none;
 }
 

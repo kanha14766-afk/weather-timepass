@@ -15,6 +15,8 @@ import { TabBarController } from '../../liquid-glass/tabbar/tabbar.js';
 import { TabBarGLPipeline } from '../../liquid-glass/tabbar/gl/pipeline.js';
 import { buildBinomialMipmap } from '../../liquid-glass/core/gl/glUtils.js';
 import { drawWeatherScene } from './weatherScene.js';
+import { drawSettingsScene } from './settingsScene.js';
+import { getActiveTint } from './settingsState.js';
 import { getCurrentPalette, getSafeAreaInsets } from './gradient.js';
 
 export function buildMobileTabBarConfig() {
@@ -46,12 +48,21 @@ export function buildMobileTabBarConfig() {
   config.layout.maxWidth = 420;
   config.layout.bottomOffset = Math.max(14, Math.round(getSafeAreaInsets().bottom) + 10);
 
-  // 4 mobile navigation links
+  // 4 mobile navigation links (Search replaced with Settings)
   config.items = [
-    { id: 'home', label: 'Home', icon: 'home', enabled: true },
-    { id: 'explore', label: 'Explore', icon: 'compass', enabled: true },
-    { id: 'search', label: 'Search', icon: 'search', enabled: true },
-    { id: 'profile', label: 'Profile', icon: 'profile', enabled: true },
+    { id: 'home',     label: 'Home',     icon: 'home',     enabled: true },
+    { id: 'explore',  label: 'Explore',  icon: 'compass',  enabled: true },
+    {
+      id: 'settings',
+      label: 'Settings',
+      icon: 'settings',
+      iconViewBox: 1024,
+      iconPath:
+        'M512 326.4a185.6 185.6 0 1 0 0 371.2 185.6 185.6 0 0 0 0-371.2zM398.933333 512a113.066667 113.066667 0 1 1 226.133334 0 113.066667 113.066667 0 0 1-226.133334 0z ' +
+        'M640.426667 113.066667H383.573333a206.933333 206.933333 0 0 0-185.728 115.626666l-94.378666 192a206.933333 206.933333 0 0 0 0 182.613334l94.378666 192a206.933333 206.933333 0 0 0 185.728 115.626666h256.768a206.933333 206.933333 0 0 0 185.728-115.626666l94.378667-192a206.933333 206.933333 0 0 0 0-182.613334l-94.378667-192a206.933333 206.933333 0 0 0-185.728-115.626666zM383.573333 185.6h256.768c51.242667 0 98.005333 29.141333 120.618667 75.093333l94.378667 192a134.4 134.4 0 0 1 0 118.613334l-94.378667 192a134.4 134.4 0 0 1-120.618667 75.093333H383.616a134.4 134.4 0 0 1-120.618667-75.093333l-94.378666-192a134.4 134.4 0 0 1 0-118.613334l94.378666-192a134.4 134.4 0 0 1 120.618667-75.093333z',
+      enabled: true,
+    },
+    { id: 'profile',  label: 'Profile',  icon: 'profile',  enabled: true },
   ];
   config.initialSelectedIndex = 0;
 
@@ -63,8 +74,9 @@ export function mountAppTabBar(canvas, onSelectionChange = null) {
   const pipeline = new TabBarGLPipeline(canvas);
 
   let currentScrollY = 0;
+  let activePage = 'home';
 
-  // Render our exact live scrolled weather scene (gradient + UI) into the WebGL2 backdrop texture
+  // Render our exact live scrolled scene (Weather or neutral Settings) into the WebGL2 backdrop texture
   pipeline.updateBackdropTexture = function updateGradientBackdrop() {
     const gl = this.gl;
     const pw = this.rtBackdrop.width;
@@ -74,7 +86,11 @@ export function mountAppTabBar(canvas, onSelectionChange = null) {
       this.backdropCanvas.height = ph;
     }
     const dpr = this.dpr || 1;
-    drawWeatherScene(this.backdropCtx, pw, ph, dpr, currentScrollY, getCurrentPalette(), getSafeAreaInsets());
+    if (activePage === 'settings') {
+      drawSettingsScene(this.backdropCtx, pw, ph, dpr, currentScrollY, getSafeAreaInsets());
+    } else {
+      drawWeatherScene(this.backdropCtx, pw, ph, dpr, currentScrollY, getCurrentPalette(), getSafeAreaInsets());
+    }
 
     gl.bindTexture(gl.TEXTURE_2D, this.rtBackdrop.texture);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -173,6 +189,30 @@ export function mountAppTabBar(canvas, onSelectionChange = null) {
     setScrollY(scrollY) {
       if (Math.abs(scrollY - currentScrollY) < 0.01) return;
       currentScrollY = scrollY;
+      pipeline.backdropDirty = true;
+      requestFrame();
+    },
+    setActivePage(pageId) {
+      activePage = pageId || 'home';
+      // Match TabBar glass theme to backdrop brightness: light on neutral Settings, dark on Smoked Iris bottom
+      config.theme = activePage === 'settings' ? 'light' : 'dark';
+      pipeline.lastPlatterKey = '';
+      pipeline.backdropDirty = true;
+      requestFrame();
+    },
+    applySettings(settings) {
+      if (!settings) return;
+      const intensity = Math.max(0.15, Math.min(1.0, settings.glassIntensity ?? 0.72));
+      config.glass.variant = settings.glassVariant === 'clear' ? 'clear' : 'regular';
+      config.glass.blurScale = 0.35 + intensity * 0.95;
+      config.glass.refractionScale = 0.45 + intensity * 0.85;
+      config.glass.bleedScale = intensity;
+      config.glass.lightingScale = 0.55 + intensity * 0.7;
+      const tint = getActiveTint();
+      config.tintColor.r = tint.rgb[0];
+      config.tintColor.g = tint.rgb[1];
+      config.tintColor.b = tint.rgb[2];
+      pipeline.lastPlatterKey = '';
       pipeline.backdropDirty = true;
       requestFrame();
     },

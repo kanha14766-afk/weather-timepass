@@ -6,40 +6,29 @@
  */
 
 import { drawAppGradientBackdrop } from './gradient.js';
+import { getWeatherData, getSunArcPoint } from './weatherData.js';
+import { formatTempValue, formatWind } from './settingsState.js';
 
 const FONT_UI = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif';
 
-const HOURLY = [
-  { temp: '15°', time: 'Now', icon: 'sun', now: true },
-  { temp: '19°', time: '13', icon: 'sun', now: false },
-  { temp: '19°', time: '16', icon: 'sun', now: false },
-  { temp: '16°', time: '19', icon: 'sunset', now: false },
-  { temp: '13°', time: '22', icon: 'moon', now: false },
-  { temp: '11°', time: '01', icon: 'moon', now: false },
-];
+// Offscreen cache for the static full-height gradient backdrop (never moves on scroll)
+let _bgCacheCanvas = null;
+let _bgCacheKey = '';
 
-const WEEK = [
-  { temp: '20°', day: 'Today', h: 22, today: true },
-  { temp: '19°', day: 'Wed', h: 18, today: false },
-  { temp: '22°', day: 'Thu', h: 30, today: false },
-  { temp: '24°', day: 'Fri', h: 38, today: false },
-  { temp: '27°', day: 'Sat', h: 48, today: false },
-  { temp: '28°', day: 'Sun', h: 54, today: false },
-  { temp: '24°', day: 'Mon', h: 38, today: false },
-];
-
-const POLLUTANTS = [
-  { label: 'PM2.5', sub: '', val: '53' },
-  { label: 'PM10', sub: '', val: '57' },
-  { label: 'NO', sub: '2', val: '4' },
-  { label: 'O', sub: '3', val: '91' },
-];
-
-const STATS = [
-  { val: '37%', label: 'Humidity' },
-  { val: '13 km/h', label: 'Wind' },
-  { val: '5', label: 'Max UV' },
-];
+function drawCachedGradient(ctx, pw, fullPh, palette) {
+  const key = `${pw}|${fullPh}|${palette?.name || ''}`;
+  if (!_bgCacheCanvas) {
+    _bgCacheCanvas = document.createElement('canvas');
+  }
+  if (_bgCacheKey !== key || _bgCacheCanvas.width !== pw || _bgCacheCanvas.height !== fullPh) {
+    _bgCacheCanvas.width = pw;
+    _bgCacheCanvas.height = fullPh;
+    const bctx = _bgCacheCanvas.getContext('2d');
+    drawAppGradientBackdrop(bctx, pw, fullPh, palette);
+    _bgCacheKey = key;
+  }
+  ctx.drawImage(_bgCacheCanvas, 0, 0);
+}
 
 function drawSunIcon(ctx, cx, cy, r, color, lw = 1.6) {
   ctx.save();
@@ -154,8 +143,8 @@ export function getWeatherContentHeight(vw, safeTop = 0, safeBottom = 0) {
  * @param {{top: number, bottom: number}} safeArea - Safe area insets in CSS pixels
  */
 export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeArea = { top: 0, bottom: 0 }) {
-  // 1) Draw static Smoked Iris background gradient (fills full height)
-  drawAppGradientBackdrop(ctx, pw, fullPh, palette);
+  // 1) Draw cached static Smoked Iris background gradient (zero gradient recompute on scroll)
+  drawCachedGradient(ctx, pw, fullPh, palette);
 
   const vw = pw / dpr;
   const padX = 18;
@@ -167,26 +156,38 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.translate(0, -scrollY);
   ctx.textBaseline = 'alphabetic';
 
-  let y = safeTop + 98;
+  let y = safeTop + 86;
 
-  // ── Top Meta Row (under search pill) ──
+  const data = getWeatherData();
+  const orb = getSunArcPoint(data.sunProgress);
+  const fmtT = (str) => {
+    const n = parseFloat(str);
+    return Number.isFinite(n) ? `${formatTempValue(n)}°` : str;
+  };
+  const stats = [
+    { val: `${data.humidity}%`, label: 'Humidity' },
+    { val: formatWind(data.wind), label: 'Wind' },
+    { val: `${data.uvMax}`, label: 'Max UV' },
+  ];
+
+  // ── Top Meta Row (under top toolbar) ──
   ctx.font = `500 13px ${FONT_UI}`;
   ctx.fillStyle = 'rgba(34, 25, 43, 0.68)';
   ctx.textAlign = 'left';
-  ctx.fillText('Tuesday, Dec 29', padX, y);
+  ctx.fillText(data.date, padX, y);
 
   ctx.textAlign = 'right';
-  const aqiText = 'AQI 90 · Moderate';
+  const aqiText = `AQI ${data.aqi} · ${data.aqiLabel}`;
   const aqiTextW = ctx.measureText(aqiText).width;
   ctx.fillStyle = 'rgba(34, 25, 43, 0.74)';
   ctx.fillText(aqiText, vw - padX, y);
 
-  // Amber dot left of AQI text
+  // Colored dot left of AQI text
   const dotX = vw - padX - aqiTextW - 10;
   const dotY = y - 4.2;
   ctx.save();
-  ctx.fillStyle = '#E2B93B';
-  ctx.shadowColor = 'rgba(226, 185, 59, 0.5)';
+  ctx.fillStyle = data.aqiColor;
+  ctx.shadowColor = data.aqiColor;
   ctx.shadowBlur = 6;
   ctx.beginPath();
   ctx.arc(dotX, dotY, 4, 0, Math.PI * 2);
@@ -198,20 +199,19 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.textAlign = 'center';
   ctx.font = `600 11px ${FONT_UI}`;
   ctx.fillStyle = 'rgba(34, 25, 43, 0.54)';
-  // Manual slight letter-spacing for crisp canvas look
-  drawSpacedText(ctx, 'MY LOCATION', vw * 0.5, y, 1.5);
+  drawSpacedText(ctx, data.kicker, vw * 0.5, y, 1.5);
 
   y += 38;
   const citySize = Math.round(Math.max(30, Math.min(38, vw * 0.088)));
   ctx.font = `400 ${citySize}px ${FONT_UI}`;
   ctx.fillStyle = '#22192B';
-  ctx.fillText('Jodhpur', vw * 0.5, y);
+  ctx.fillText(data.city, vw * 0.5, y);
 
   y += 82;
   const tempSize = Math.round(Math.max(68, Math.min(88, vw * 0.21)));
   ctx.font = `200 ${tempSize}px ${FONT_UI}`;
   ctx.fillStyle = '#22192B';
-  const tempNum = '15';
+  const tempNum = `${formatTempValue(data.temp)}`;
   const tempW = ctx.measureText(tempNum).width;
   ctx.textAlign = 'center';
   ctx.fillText(tempNum, vw * 0.5 - 4, y);
@@ -225,12 +225,12 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.textAlign = 'center';
   ctx.font = `400 20px ${FONT_UI}`;
   ctx.fillStyle = '#22192B';
-  ctx.fillText('Clear', vw * 0.5, y);
+  ctx.fillText(data.condition, vw * 0.5, y);
 
   y += 24;
   ctx.font = `500 16px ${FONT_UI}`;
   ctx.fillStyle = 'rgba(34, 25, 43, 0.80)';
-  ctx.fillText('H:20°   L:9°', vw * 0.5, y);
+  ctx.fillText(`H:${formatTempValue(data.high)}°   L:${formatTempValue(data.low)}°`, vw * 0.5, y);
 
   // ── Edge-to-Edge Smoked Iris Sun Arc ──
   y += 20;
@@ -240,7 +240,7 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.translate(0, y);
   ctx.scale(arcScale, arcScale);
 
-  // Split curve at x = 119.25 with clipping
+  // Split curve cleanly at the live sun orb position
   const drawArcPath = () => {
     ctx.beginPath();
     ctx.moveTo(0, 80);
@@ -253,9 +253,9 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   // Left elapsed portion
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, 0, 119.25, 100);
+  ctx.rect(0, 0, orb.x, 100);
   ctx.clip();
-  const leftGrad = ctx.createLinearGradient(0, 0, 120, 0);
+  const leftGrad = ctx.createLinearGradient(0, 0, Math.max(12, orb.x), 0);
   leftGrad.addColorStop(0, 'rgba(82, 66, 100, 0.18)');
   leftGrad.addColorStop(0.16, 'rgba(82, 66, 100, 0.92)');
   leftGrad.addColorStop(1, 'rgba(109, 91, 126, 0.95)');
@@ -269,9 +269,9 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   // Right remaining portion
   ctx.save();
   ctx.beginPath();
-  ctx.rect(119.25, 0, 240.75, 100);
+  ctx.rect(orb.x, 0, Math.max(1, 360 - orb.x), 100);
   ctx.clip();
-  const rightGrad = ctx.createLinearGradient(119, 0, 360, 0);
+  const rightGrad = ctx.createLinearGradient(orb.x, 0, 360, 0);
   rightGrad.addColorStop(0, 'rgba(34, 25, 43, 0.88)');
   rightGrad.addColorStop(0.86, 'rgba(34, 25, 43, 0.84)');
   rightGrad.addColorStop(1, 'rgba(34, 25, 43, 0.18)');
@@ -291,28 +291,28 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.arc(320, 80, 3.8, 0, Math.PI * 2);
   ctx.fill();
 
-  // Glowing marker orb
-  const halo = ctx.createRadialGradient(119.25, 40.11, 0, 119.25, 40.11, 14);
+  // Glowing marker orb at real solar position
+  const halo = ctx.createRadialGradient(orb.x, orb.y, 0, orb.x, orb.y, 14);
   halo.addColorStop(0, 'rgba(200, 188, 214, 0.72)');
   halo.addColorStop(0.55, 'rgba(109, 91, 126, 0.38)');
   halo.addColorStop(1, 'rgba(109, 91, 126, 0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(119.25, 40.11, 14, 0, Math.PI * 2);
+  ctx.arc(orb.x, orb.y, 14, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = 'rgba(109, 91, 126, 0.30)';
   ctx.beginPath();
-  ctx.arc(119.25, 40.11, 8.8, 0, Math.PI * 2);
+  ctx.arc(orb.x, orb.y, 8.8, 0, Math.PI * 2);
   ctx.fill();
 
-  const core = ctx.createRadialGradient(118.4, 38.9, 0.5, 119.25, 40.11, 5.2);
+  const core = ctx.createRadialGradient(orb.x - 0.85, orb.y - 1.2, 0.5, orb.x, orb.y, 5.2);
   core.addColorStop(0, '#FFFFFF');
   core.addColorStop(0.48, '#F2EEF6');
   core.addColorStop(1, '#6D5B7E');
   ctx.fillStyle = core;
   ctx.beginPath();
-  ctx.arc(119.25, 40.11, 5, 0, Math.PI * 2);
+  ctx.arc(orb.x, orb.y, 5, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
@@ -324,8 +324,8 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.textAlign = 'center';
   ctx.font = `500 18px ${FONT_UI}`;
   ctx.fillStyle = '#22192B';
-  ctx.fillText('7:24', leftAnchor, y);
-  ctx.fillText('17:55', rightAnchor, y);
+  ctx.fillText(data.sunrise, leftAnchor, y);
+  ctx.fillText(data.sunset, rightAnchor, y);
 
   ctx.font = `500 11px ${FONT_UI}`;
   ctx.fillStyle = 'rgba(34, 25, 43, 0.62)';
@@ -333,7 +333,7 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.fillText('Sunset', rightAnchor, y + 15);
 
   ctx.font = `500 14px ${FONT_UI}`;
-  const uvLabel = 'Clear, UV 3';
+  const uvLabel = `${data.condition}, UV ${data.uvMax}`;
   const uvW = ctx.measureText(uvLabel).width;
   const uvStartX = vw * 0.5 - (uvW + 20) * 0.5;
   drawSunIcon(ctx, uvStartX + 7, y - 3, 6.2, 'rgba(34, 25, 43, 0.88)', 1.5);
@@ -351,17 +351,17 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.textAlign = 'right';
   ctx.font = `500 13px ${FONT_UI}`;
   ctx.fillStyle = 'rgba(242, 238, 246, 0.74)';
-  ctx.fillText('clear, wind 13 km/h', vw - padX, y);
+  ctx.fillText(`${data.condition.toLowerCase()}, wind ${formatWind(data.wind)}`, vw - padX, y);
 
   y += 34;
-  const colW = contentW / HOURLY.length;
+  const colW = contentW / data.hourly.length;
   ctx.textAlign = 'center';
-  HOURLY.forEach((item, i) => {
+  data.hourly.forEach((item, i) => {
     const cx = padX + colW * (i + 0.5);
     const ink = item.now ? '#FFFFFF' : 'rgba(242, 238, 246, 0.86)';
     ctx.font = `${item.now ? 700 : 500} 15px ${FONT_UI}`;
     ctx.fillStyle = ink;
-    ctx.fillText(item.temp, cx, y);
+    ctx.fillText(fmtT(item.temp), cx, y);
 
     if (item.icon === 'sun') {
       drawSunIcon(ctx, cx, y + 23, 7.6, ink, 1.55);
@@ -386,20 +386,20 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.textAlign = 'right';
   ctx.font = `500 13px ${FONT_UI}`;
   ctx.fillStyle = 'rgba(242, 238, 246, 0.74)';
-  ctx.fillText('mostly calm week ahead', vw - padX, y);
+  ctx.fillText(data.weekSummary, vw - padX, y);
 
   y += 28;
-  const barColW = contentW / WEEK.length;
+  const barColW = contentW / data.week.length;
   const barBaseY = y + 72;
   ctx.textAlign = 'center';
-  WEEK.forEach((item, i) => {
+  data.week.forEach((item, i) => {
     const cx = padX + barColW * (i + 0.5);
     const barW = 7;
     const barY = barBaseY - item.h;
 
     ctx.font = `600 13px ${FONT_UI}`;
     ctx.fillStyle = item.today ? '#FFFFFF' : 'rgba(242, 238, 246, 0.88)';
-    ctx.fillText(item.temp, cx, barY - 10);
+    ctx.fillText(fmtT(item.temp), cx, barY - 10);
 
     ctx.save();
     drawRoundRect(ctx, cx - barW * 0.5, barY, barW, item.h, barW * 0.5);
@@ -437,17 +437,18 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.textAlign = 'right';
   ctx.font = `600 13px ${FONT_UI}`;
   ctx.fillStyle = 'rgba(242, 238, 246, 0.88)';
-  ctx.fillText('Moderate · US AQI', vw - padX, y);
+  ctx.fillText(`${data.aqiLabel} · US AQI`, vw - padX, y);
 
   y += 42;
   ctx.textAlign = 'left';
   ctx.font = `250 38px ${FONT_UI}`;
   ctx.fillStyle = '#F2EEF6';
-  ctx.fillText('90', padX, y);
+  ctx.fillText(`${data.aqi}`, padX, y);
 
   ctx.font = `500 13px ${FONT_UI}`;
   ctx.fillStyle = 'rgba(242, 238, 246, 0.82)';
-  ctx.fillText('Acceptable air quality for most.', padX + 58, y - 9);
+  const scoreW = ctx.measureText(`${data.aqi}`).width;
+  ctx.fillText(data.aqiDesc, padX + Math.max(58, scoreW + 18), y - 9);
 
   // Rainbow AQI spectrum meter
   y += 22;
@@ -465,11 +466,11 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
   ctx.fillStyle = trackGrad;
   ctx.fill();
 
-  // Thumb at 29%
-  const thumbX = padX + contentW * 0.29;
+  // Thumb at real US AQI position
+  const thumbX = padX + contentW * data.aqiThumb;
   const thumbY = y + trackH * 0.5;
   ctx.save();
-  ctx.fillStyle = '#F2C94C';
+  ctx.fillStyle = data.aqiColor;
   ctx.strokeStyle = '#FFFFFF';
   ctx.lineWidth = 2.5;
   ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
@@ -494,8 +495,8 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
 
   // Pollutants row
   y += 32;
-  const pColW = contentW / POLLUTANTS.length;
-  POLLUTANTS.forEach((p, i) => {
+  const pColW = contentW / data.pollutants.length;
+  data.pollutants.forEach((p, i) => {
     const cx = padX + pColW * (i + 0.5);
     ctx.textAlign = 'center';
     ctx.font = `500 11px ${FONT_UI}`;
@@ -530,8 +531,8 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
 
   // ── Bottom Stats Row ──
   y += 34;
-  const sColW = contentW / STATS.length;
-  STATS.forEach((s, i) => {
+  const sColW = contentW / stats.length;
+  stats.forEach((s, i) => {
     const cx = padX + sColW * (i + 0.5);
     ctx.textAlign = 'center';
     ctx.font = `700 20px ${FONT_UI}`;
@@ -541,7 +542,7 @@ export function drawWeatherScene(ctx, pw, fullPh, dpr, scrollY, palette, safeAre
     ctx.fillStyle = 'rgba(242, 238, 246, 0.72)';
     ctx.fillText(s.label, cx, y + 20);
 
-    if (i < STATS.length - 1) {
+    if (i < stats.length - 1) {
       const divX = padX + sColW * (i + 1);
       ctx.strokeStyle = 'rgba(242, 238, 246, 0.18)';
       ctx.lineWidth = 1;

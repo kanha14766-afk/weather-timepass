@@ -21,27 +21,11 @@
     <!-- Real WebGL2 Liquid Glass TabBar compositor -->
     <canvas id="tabbar-canvas" class="tabbar-canvas"></canvas>
 
-    <!-- Real WebGL2 Interactive Regular Liquid Glass Search Pill -->
+    <!-- Real WebGL2 Interactive Settings Glass Controls (only visible on Settings tab) -->
+    <canvas id="settings-canvas" class="settings-canvas"></canvas>
+
+    <!-- Real WebGL2 Interactive Regular Liquid Glass Top Bar (GPS + Dots Pill + Share/More) -->
     <canvas id="topbar-canvas" class="topbar-canvas"></canvas>
-    <div id="search-pill-overlay" class="search-pill-overlay">
-      <input
-        id="search-pill-input"
-        class="search-pill-input"
-        type="search"
-        placeholder="Search"
-        autocomplete="off"
-        autocapitalize="none"
-        enterkeyhint="search"
-        aria-label="Search"
-      />
-      <button
-        id="search-pill-clear"
-        class="search-pill-clear"
-        type="button"
-        aria-label="Clear search"
-        hidden
-      >×</button>
-    </div>
 
     <!-- Safe-area probe for exact JS top/bottom offsets -->
     <div class="safe-area-probe" id="safe-area-probe" aria-hidden="true"></div>
