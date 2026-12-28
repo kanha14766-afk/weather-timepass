@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en" data-appearance="dark" data-backdrop="image">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Liquid Glass Menu</title>
+  <link rel="stylesheet" href="./menu.css" />
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+
+  <div class="hint">Click <strong>•••</strong> or switch to Right-click • Exact <code>liquid-glass-main</code> WebGL2 glass &amp; morph</div>
+
+  <!-- Demo stage matching liquid-glass-main/apps/site/src/demos/MenuDemo.tsx -->
+  <div id="menu-stage" class="demo-menu-stage" data-align="end">
+    <output id="menu-result" class="menu-result" aria-live="polite"></output>
+    <span id="context-hint" hidden>Right-click or hold for actions</span>
+    <button id="menu-trigger" class="menu-more" type="button" aria-label="Workspace actions" aria-haspopup="menu" aria-expanded="false">
+      <span class="menu-more-face">
+        <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <circle cx="6.2" cy="6.2" r="1.85" />
+          <circle cx="13.8" cy="6.2" r="1.85" />
+          <circle cx="6.2" cy="13.8" r="1.85" />
+          <circle cx="13.8" cy="13.8" r="1.85" />
+        </svg>
+      </span>
+    </button>
+  </div>
+
+  <!-- Morphing trigger face proxy -->
+  <div id="menu-face-proxy" class="menu-face-proxy" hidden>
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor" aria-hidden="true">
+      <circle cx="6.2" cy="6.2" r="1.85" />
+      <circle cx="13.8" cy="6.2" r="1.85" />
+      <circle cx="6.2" cy="13.8" r="1.85" />
+      <circle cx="13.8" cy="13.8" r="1.85" />
+    </svg>
+  </div>
+
+  <!-- Main menu popup -->
+  <div id="menu-popup" class="lg-menu-popup" role="menu" aria-label="Glass Canvas Actions" hidden>
+    <div id="menu-clip" class="lg-menu-clip">
+      <div id="menu-content" class="lg-menu-content"></div>
+    </div>
+  </div>
+
+  <!-- Submenu popup (Stack or Side) -->
+  <div id="submenu-popup" class="lg-menu-popup lg-menu-submenu-popup" role="menu" aria-label="Display Density" hidden>
+    <div id="submenu-clip" class="lg-menu-clip">
+      <div id="submenu-content" class="lg-menu-content"></div>
+    </div>
+  </div>
+
+  <!-- Standalone HUD (hidden automatically when embedded in site/) -->
+  <div class="hud">
+    <a href="../tabbar/index.html">TabBar</a>
+    <a href="../slider/index.html">Slider</a>
+    <a href="../switch/index.html">Switch</a>
+    <a href="../glasses/index.html">Glasses</a>
+    <a href="../btn/index.html">Btn</a>
+    <a href="../segmented-control/index.html">Segmented</a>
+
+    <button id="btn-toggle" type="button">Toggle Menu</button>
+    <button type="button" data-opens="click">Click</button>
+    <button type="button" data-opens="context">Right-click</button>
+    <button type="button" data-align="end">End</button>
+    <button type="button" data-align="center">Center</button>
+    <button type="button" data-align="start">Start</button>
+    <button type="button" data-submenu="stack">Stack</button>
+    <button type="button" data-submenu="side">Side</button>
+    <button type="button" data-icons="on">Icons On</button>
+    <button type="button" data-icons="off">Icons Off</button>
+    <button type="button" data-material="regular">Regular</button>
+    <button type="button" data-material="clear">Clear</button>
+    <button id="btn-theme" type="button">Theme: Dark</button>
+    <button id="btn-bg" type="button">Backdrop: Image</button>
+    <label>Speed <input id="inp-speed" type="range" min="0.4" max="2.5" step="0.1" value="1.0" /> <span id="lbl-speed">1.00×</span></label>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

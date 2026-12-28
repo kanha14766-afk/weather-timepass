@@ -1,0 +1,16 @@
+{
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "rewrites": [
+    { "source": "/", "destination": "/apps/index.html" },
+    { "source": "/css/:path*", "destination": "/apps/css/:path*" },
+    { "source": "/js/:path*", "destination": "/apps/js/:path*" }
+  ],
+  "redirects": [
+    { "source": "/liquid-glass", "destination": "/", "permanent": false },
+    { "source": "/liquid-glass/", "destination": "/", "permanent": false },
+    { "source": "/liquid-glass/:path*.html", "destination": "/", "permanent": false },
+    { "source": "/liquid-glass/README.md", "destination": "/", "permanent": false },
+    { "source": "/liquid-glass/image.png", "destination": "/", "permanent": false }
+  ]
+}

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="theme-color" content="#F2EEF6" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <title>Glass Demo App</title>
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="app">
+    <div class="bg-gradient" aria-hidden="true"></div>
+    <div class="bg-glow" aria-hidden="true"></div>
+    <div class="bg-grain" aria-hidden="true"></div>
+
+    <!-- Real WebGL2 Liquid Glass TabBar compositor -->
+    <canvas id="tabbar-canvas" class="tabbar-canvas"></canvas>
+
+    <!-- Real WebGL2 Interactive Regular Liquid Glass Search Pill -->
+    <canvas id="topbar-canvas" class="topbar-canvas"></canvas>
+    <div id="search-pill-overlay" class="search-pill-overlay">
+      <input
+        id="search-pill-input"
+        class="search-pill-input"
+        type="search"
+        placeholder="Search"
+        autocomplete="off"
+        autocapitalize="none"
+        enterkeyhint="search"
+        aria-label="Search"
+      />
+      <button
+        id="search-pill-clear"
+        class="search-pill-clear"
+        type="button"
+        aria-label="Clear search"
+        hidden
+      >×</button>
+    </div>
+
+    <!-- Safe-area probe for exact JS top/bottom offsets -->
+    <div class="safe-area-probe" id="safe-area-probe" aria-hidden="true"></div>
+
+    <main class="app-content" id="app-content" aria-label="Weather forecast for Jodhpur">
+      <!-- Weather scene is rendered directly into the shared WebGL2 backdrop canvas
+           so both Liquid Glass bars refract and warp the live scrolling content. -->
+    </main>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
