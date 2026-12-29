@@ -6,34 +6,189 @@
     name="viewport"
     content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
   />
-  <meta name="theme-color" content="#F2EEF6" />
+  <meta name="theme-color" content="#EDF3F7" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
-  <title>Glass Demo App</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Music</title>
+  <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body>
   <div class="app-shell" id="app">
-    <div class="bg-gradient" aria-hidden="true"></div>
-    <div class="bg-glow" aria-hidden="true"></div>
-    <div class="bg-grain" aria-hidden="true"></div>
+    <div class="bg-base" aria-hidden="true"></div>
 
-    <!-- Real WebGL2 Liquid Glass TabBar compositor -->
+    <!-- Real WebGL2 Liquid Glass TabBar + Apple Music canvas backdrop -->
     <canvas id="tabbar-canvas" class="tabbar-canvas"></canvas>
 
-    <!-- Real WebGL2 Interactive Settings Glass Controls (only visible on Settings tab) -->
-    <canvas id="settings-canvas" class="settings-canvas"></canvas>
+    <!-- Real WebGL2 Interactive Regular Liquid Glass "Top Picks for You" container (Home only) -->
+    <canvas id="top-picks-canvas" class="top-picks-canvas" aria-hidden="true"></canvas>
 
-    <!-- Real WebGL2 Interactive Regular Liquid Glass Top Bar (GPS + Dots Pill + Share/More) -->
-    <canvas id="topbar-canvas" class="topbar-canvas"></canvas>
+    <!-- Real WebGL2 Clear Circular Liquid Glass Avatar + monogram (Profile only) -->
+    <canvas id="profile-avatar-canvas" class="profile-avatar-canvas" aria-hidden="true"></canvas>
+    <div id="profile-avatar-label" class="profile-avatar-label" aria-hidden="true">K</div>
 
-    <!-- Safe-area probe for exact JS top/bottom offsets -->
+    <!-- Real WebGL2 Interactive Regular Liquid Glass backing for Explore Search Pill -->
+    <canvas id="explore-search-canvas" class="explore-search-canvas" aria-hidden="true"></canvas>
+
+    <!-- Floating Search Pill content synced over real WebGL2 glass (Explore tab only) -->
+    <div id="explore-search-wrap" class="explore-search-wrap" hidden>
+      <div class="explore-search-bar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M20 20l-4.2-4.2" />
+        </svg>
+        <input
+          id="explore-search-input"
+          type="search"
+          placeholder="Artists, Songs, Mixes, and More"
+          autocomplete="off"
+          enterkeyhint="search"
+          aria-label="Search music"
+        />
+        <button id="explore-search-clear" class="explore-clear" type="button" aria-label="Clear" hidden>×</button>
+      </div>
+    </div>
+
+    <!-- Real WebGL2 Interactive Regular Liquid Glass backing for Mini-Player -->
+    <canvas id="mini-player-canvas" class="mini-player-canvas" aria-hidden="true"></canvas>
+
+    <!-- Floating Mini-Player content synced with real WebGL2 glass flex -->
+    <div id="mini-player" class="mini-player" role="button" tabindex="0" aria-label="Open Now Playing" hidden>
+      <div class="mini-progress" id="mini-progress"></div>
+      <img id="mini-art" class="mini-art" alt="" />
+      <div class="mini-meta">
+        <div id="mini-title" class="mini-title"></div>
+        <div id="mini-artist" class="mini-artist"></div>
+      </div>
+      <button id="mini-play" class="mini-btn" type="button" aria-label="Play or pause">
+        <svg id="mini-play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+        </svg>
+      </button>
+      <button id="mini-next" class="mini-btn" type="button" aria-label="Next track">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Full-Screen Apple Music Now Playing Sheet -->
+    <section id="now-playing" class="now-playing" aria-label="Now Playing" aria-hidden="true">
+      <div id="np-backdrop" class="np-backdrop" aria-hidden="true"></div>
+
+      <button id="np-grabber" class="np-grabber" type="button" aria-label="Close Now Playing">
+        <span></span>
+      </button>
+
+      <!-- Main Artwork View -->
+      <div id="np-main-view" class="np-main-view">
+        <div class="np-art-wrap">
+          <img id="np-art" class="np-art" alt="" />
+        </div>
+      </div>
+
+      <!-- Lyrics View (toggled by quote button) -->
+      <div id="np-lyrics-view" class="np-sub-view" hidden>
+        <div class="np-sub-title">Lyrics</div>
+        <p id="np-lyrics-text" class="np-lyrics-text">
+          Time-synced lyrics will appear here once connected to live YouTube Music lyrics.
+          Enjoy this track in your Apple Music–inspired Liquid Glass player.
+        </p>
+      </div>
+
+      <!-- Queue / Playing Next View (toggled by queue button) -->
+      <div id="np-queue-view" class="np-sub-view" hidden>
+        <div class="np-sub-title">Playing Next</div>
+        <div id="np-queue-list" class="np-queue-list"></div>
+      </div>
+
+      <!-- Track Meta + Favorite Star + More -->
+      <div class="np-meta-row">
+        <div class="np-meta-text">
+          <div id="np-title" class="np-title">Not Playing</div>
+          <div id="np-artist" class="np-artist">Choose a song</div>
+        </div>
+        <button id="np-fav-btn" class="np-circle-btn" type="button" aria-label="Favorite">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2.8l2.8 5.7 6.3.9-4.5 4.4 1.1 6.3L12 17.1l-5.7 3 1.1-6.3-4.5-4.4 6.3-.9L12 2.8z" />
+          </svg>
+        </button>
+        <button id="np-more-btn" class="np-circle-btn" type="button" aria-label="More options">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="6" cy="12" r="1.8" />
+            <circle cx="12" cy="12" r="1.8" />
+            <circle cx="18" cy="12" r="1.8" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Interactive Scrubber -->
+      <div class="np-scrubber-wrap">
+        <div id="np-scrubber" class="np-scrubber" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="np-scrubber-track">
+            <div id="np-scrubber-fill" class="np-scrubber-fill"></div>
+          </div>
+        </div>
+        <div class="np-time-row">
+          <span id="np-time-cur">0:00</span>
+          <span id="np-time-rem">-0:00</span>
+        </div>
+      </div>
+
+      <!-- Oversized Transport Controls -->
+      <div class="np-transport">
+        <button id="np-prev" class="np-transport-btn" type="button" aria-label="Previous">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 18V6l-8.5 6L11 18zm10-12l-8.5 6L21 18V6z" />
+          </svg>
+        </button>
+        <button id="np-play" class="np-transport-btn is-primary" type="button" aria-label="Play or pause">
+          <svg id="np-play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+          </svg>
+        </button>
+        <button id="np-next" class="np-transport-btn" type="button" aria-label="Next">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M3 18l8.5-6L3 6v12zm10-12v12l8.5-6L13 6z" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Bottom Apple Music Utility Row -->
+      <div class="np-utils">
+        <button id="np-lyrics-btn" class="np-util-btn" type="button" aria-label="Lyrics">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3h9A2.5 2.5 0 0 1 19 5.5v8A2.5 2.5 0 0 1 16.5 16H11l-4 3.5V16H7.5A2.5 2.5 0 0 1 5 13.5v-8z" />
+          </svg>
+        </button>
+        <button id="np-shuffle-btn" class="np-util-btn" type="button" aria-label="Shuffle">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+          </svg>
+        </button>
+        <button id="np-repeat-btn" class="np-util-btn" type="button" aria-label="Repeat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17 2l4 4-4 4" />
+            <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+            <path d="M7 22l-4-4 4-4" />
+            <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+          </svg>
+          <span id="np-repeat-badge" class="np-repeat-badge" hidden>1</span>
+        </button>
+        <button id="np-queue-btn" class="np-util-btn" type="button" aria-label="Playing Next">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h10" />
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- Hidden YouTube IFrame Player API host -->
+    <div id="yt-player-wrap" class="yt-player-wrap" aria-hidden="true">
+      <div id="yt-player"></div>
+    </div>
+
     <div class="safe-area-probe" id="safe-area-probe" aria-hidden="true"></div>
-
-    <main class="app-content" id="app-content" aria-label="Weather forecast for Jodhpur">
-      <!-- Weather scene is rendered directly into the shared WebGL2 backdrop canvas
-           so both Liquid Glass bars refract and warp the live scrolling content. -->
-    </main>
   </div>
 
   <script type="module" src="./js/app.js"></script>

@@ -1,68 +1,58 @@
 /**
- * Real WebGL2 Liquid Glass TabBar for the mobile demo app.
- * Reuses the exact 1:1 UiUi + IPR engine from ../../liquid-glass/tabbar/
- * with zero modifications to the core library.
+ * Real WebGL2 Liquid Glass TabBar for the Apple Music–inspired PWA.
+ * Reuses the exact 1:1 UiUi + IPR engine from ../../liquid-glass/tabbar/.
  *
- * - 4 mobile links (Home, Explore, Search, Profile)
- * - Exact spring physics, LiquidLens lift/warp/dispersion, Flex glow
- * - Gradient backdrop (#0F1F2E -> #3A617E -> #A3BED0 -> #EDF3F7) rendered
- *   inside WebGL2 so the glass physically refracts the real app background
- * - Active tab tint matched to our palette (#264B68) instead of #0091FF
+ * - 4 tabs: Home | Explore | Library | Profile
+ * - Signature Apple Music Red (#FA243C) active tint
+ * - Dark regular Liquid Glass physically refracting scrolling album art & lists!
  */
 
 import { TABBAR_CONFIG } from '../../liquid-glass/tabbar/config.js';
 import { TabBarController } from '../../liquid-glass/tabbar/tabbar.js';
 import { TabBarGLPipeline } from '../../liquid-glass/tabbar/gl/pipeline.js';
 import { buildBinomialMipmap } from '../../liquid-glass/core/gl/glUtils.js';
-import { drawWeatherScene } from './weatherScene.js';
-import { drawSettingsScene } from './settingsScene.js';
-import { getActiveTint } from './settingsState.js';
-import { getCurrentPalette, getSafeAreaInsets } from './gradient.js';
+import { drawMusicScene } from './musicScene.js';
 
-export function buildMobileTabBarConfig() {
+function getSafeAreaInsets() {
+  const probe = document.getElementById('safe-area-probe');
+  if (!probe) return { top: 0, bottom: 0 };
+  const cs = getComputedStyle(probe);
+  return {
+    top: parseFloat(cs.paddingTop) || 0,
+    bottom: parseFloat(cs.paddingBottom) || 0,
+  };
+}
+
+export function buildMusicTabBarConfig() {
   const config = structuredClone(TABBAR_CONFIG);
 
-  // Regular dark glass material matches the dark bottom (#22192B)
   config.theme = 'dark';
   config.idiom = 'phone';
   config.showControls = false;
-
-  // Keep mode as 'image' so raw UiUi refraction, bleed, rim & dispersion shaders run
   config.backdrop = {
     image: null,
     fit: 'cover',
     mode: 'image',
   };
 
-  // Matching deep steel-navy accent from our palette (replaces classic #0091FF)
+  // Cool ice-blue accent matched to the Nordic Fjord background (#0F1F2E -> #3A617E -> #A3BED0 -> #EDF3F7)
   config.tintColor = {
-    r: 0x26 / 255,
-    g: 0x4b / 255,
-    b: 0x68 / 255,
+    r: 0x76 / 255,
+    g: 0xb9 / 255,
+    b: 0xe0 / 255,
     a: 1.0,
   };
 
-  // Mobile bottom placement (floating pill above safe-area)
   config.layout.verticalAlign = 'bottom';
-  config.layout.outerMargin = 18;
+  config.layout.outerMargin = 16;
   config.layout.maxWidth = 420;
   config.layout.bottomOffset = Math.max(14, Math.round(getSafeAreaInsets().bottom) + 10);
 
-  // 4 mobile navigation links (Search replaced with Settings)
   config.items = [
-    { id: 'home',     label: 'Home',     icon: 'home',     enabled: true },
-    { id: 'explore',  label: 'Explore',  icon: 'compass',  enabled: true },
-    {
-      id: 'settings',
-      label: 'Settings',
-      icon: 'settings',
-      iconViewBox: 1024,
-      iconPath:
-        'M512 326.4a185.6 185.6 0 1 0 0 371.2 185.6 185.6 0 0 0 0-371.2zM398.933333 512a113.066667 113.066667 0 1 1 226.133334 0 113.066667 113.066667 0 0 1-226.133334 0z ' +
-        'M640.426667 113.066667H383.573333a206.933333 206.933333 0 0 0-185.728 115.626666l-94.378666 192a206.933333 206.933333 0 0 0 0 182.613334l94.378666 192a206.933333 206.933333 0 0 0 185.728 115.626666h256.768a206.933333 206.933333 0 0 0 185.728-115.626666l94.378667-192a206.933333 206.933333 0 0 0 0-182.613334l-94.378667-192a206.933333 206.933333 0 0 0-185.728-115.626666zM383.573333 185.6h256.768c51.242667 0 98.005333 29.141333 120.618667 75.093333l94.378667 192a134.4 134.4 0 0 1 0 118.613334l-94.378667 192a134.4 134.4 0 0 1-120.618667 75.093333H383.616a134.4 134.4 0 0 1-120.618667-75.093333l-94.378666-192a134.4 134.4 0 0 1 0-118.613334l94.378666-192a134.4 134.4 0 0 1 120.618667-75.093333z',
-      enabled: true,
-    },
-    { id: 'profile',  label: 'Profile',  icon: 'profile',  enabled: true },
+    { id: 'home',    label: 'Home',    icon: 'home',    enabled: true },
+    { id: 'explore', label: 'Explore', icon: 'compass', enabled: true },
+    { id: 'library', label: 'Library', icon: 'folder',  enabled: true },
+    { id: 'profile', label: 'Profile', icon: 'profile', enabled: true },
   ];
   config.initialSelectedIndex = 0;
 
@@ -70,14 +60,19 @@ export function buildMobileTabBarConfig() {
 }
 
 export function mountAppTabBar(canvas, onSelectionChange = null) {
-  const config = buildMobileTabBarConfig();
+  const config = buildMusicTabBarConfig();
   const pipeline = new TabBarGLPipeline(canvas);
 
   let currentScrollY = 0;
-  let activePage = 'home';
+  let currentQuickPicksX = 0;
+  let currentArtistsX = 0;
+  let currentTrendingX = 0;
+  let currentNewToYouX = 0;
+  let activeTab = 'home';
+  let searchQuery = '';
+  let lastHitboxes = [];
 
-  // Render our exact live scrolled scene (Weather or neutral Settings) into the WebGL2 backdrop texture
-  pipeline.updateBackdropTexture = function updateGradientBackdrop() {
+  pipeline.updateBackdropTexture = function updateMusicBackdrop() {
     const gl = this.gl;
     const pw = this.rtBackdrop.width;
     const ph = this.rtBackdrop.height;
@@ -86,11 +81,20 @@ export function mountAppTabBar(canvas, onSelectionChange = null) {
       this.backdropCanvas.height = ph;
     }
     const dpr = this.dpr || 1;
-    if (activePage === 'settings') {
-      drawSettingsScene(this.backdropCtx, pw, ph, dpr, currentScrollY, getSafeAreaInsets());
-    } else {
-      drawWeatherScene(this.backdropCtx, pw, ph, dpr, currentScrollY, getCurrentPalette(), getSafeAreaInsets());
-    }
+    lastHitboxes = drawMusicScene(
+      this.backdropCtx,
+      pw,
+      ph,
+      dpr,
+      currentScrollY,
+      activeTab,
+      searchQuery,
+      getSafeAreaInsets(),
+      currentQuickPicksX,
+      currentArtistsX,
+      currentTrendingX,
+      currentNewToYouX
+    );
 
     gl.bindTexture(gl.TEXTURE_2D, this.rtBackdrop.texture);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -145,7 +149,6 @@ export function mountAppTabBar(canvas, onSelectionChange = null) {
   }
   handleResize();
 
-  // Touch & pointer handling (tap, continuous drag, LiquidLens lift, Flex glow)
   canvas.addEventListener('pointerdown', (e) => {
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -186,40 +189,52 @@ export function mountAppTabBar(canvas, onSelectionChange = null) {
       controller.setSelectedIndex(index, animated);
       requestFrame();
     },
-    setScrollY(scrollY) {
-      if (Math.abs(scrollY - currentScrollY) < 0.01) return;
-      currentScrollY = scrollY;
+    getHitboxes() {
+      return lastHitboxes;
+    },
+    setScrollY(y) {
+      if (Math.abs(y - currentScrollY) < 0.01) return;
+      currentScrollY = y;
       pipeline.backdropDirty = true;
       requestFrame();
     },
-    setActivePage(pageId) {
-      activePage = pageId || 'home';
-      // Match TabBar glass theme to backdrop brightness: light on neutral Settings, dark on Smoked Iris bottom
-      config.theme = activePage === 'settings' ? 'light' : 'dark';
-      pipeline.lastPlatterKey = '';
+    setQuickPicksX(x) {
+      if (Math.abs(x - currentQuickPicksX) < 0.01) return;
+      currentQuickPicksX = x;
       pipeline.backdropDirty = true;
       requestFrame();
     },
-    applySettings(settings) {
-      if (!settings) return;
-      const intensity = Math.max(0.15, Math.min(1.0, settings.glassIntensity ?? 0.72));
-      config.glass.variant = settings.glassVariant === 'clear' ? 'clear' : 'regular';
-      config.glass.blurScale = 0.35 + intensity * 0.95;
-      config.glass.refractionScale = 0.45 + intensity * 0.85;
-      config.glass.bleedScale = intensity;
-      config.glass.lightingScale = 0.55 + intensity * 0.7;
-      const tint = getActiveTint();
-      config.tintColor.r = tint.rgb[0];
-      config.tintColor.g = tint.rgb[1];
-      config.tintColor.b = tint.rgb[2];
-      pipeline.lastPlatterKey = '';
+    setArtistsX(x) {
+      if (Math.abs(x - currentArtistsX) < 0.01) return;
+      currentArtistsX = x;
       pipeline.backdropDirty = true;
       requestFrame();
     },
-    notifyThemeChanged(palette = getCurrentPalette()) {
-      config.tintColor.r = palette.accent[0] / 255;
-      config.tintColor.g = palette.accent[1] / 255;
-      config.tintColor.b = palette.accent[2] / 255;
+    setTrendingX(x) {
+      if (Math.abs(x - currentTrendingX) < 0.01) return;
+      currentTrendingX = x;
+      pipeline.backdropDirty = true;
+      requestFrame();
+    },
+    setNewToYouX(x) {
+      if (Math.abs(x - currentNewToYouX) < 0.01) return;
+      currentNewToYouX = x;
+      pipeline.backdropDirty = true;
+      requestFrame();
+    },
+    setActiveTab(tabId) {
+      if (activeTab === tabId) return;
+      activeTab = tabId;
+      pipeline.backdropDirty = true;
+      requestFrame();
+    },
+    setSearchQuery(q) {
+      if (searchQuery === q) return;
+      searchQuery = q;
+      pipeline.backdropDirty = true;
+      requestFrame();
+    },
+    redrawScene() {
       pipeline.backdropDirty = true;
       requestFrame();
     },

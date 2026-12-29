@@ -1,0 +1,31 @@
+/* Real WebGL2 circular Liquid Glass avatar on Profile tab */
+.profile-avatar-canvas {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100%;
+  display: none;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.profile-avatar-label {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  font-family: var(--font-ui);
+  font-size: 54px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  text-shadow: 0 1px 10px rgba(15, 31, 46, 0.14);
+  z-index: 4;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: center center;
+  will-change: transform, top;
+}
