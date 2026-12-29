@@ -31,6 +31,7 @@ import {
 } from '../../liquid-glass/core/gl/glow.js';
 import {
   resolveGlass,
+  interpolateGlass,
   HIGHLIGHT_VIBRANCY,
 } from '../../liquid-glass/core/glass/materialProvider.js';
 import { buildGlassBackgroundUniforms } from '../../liquid-glass/core/glass/renderParams.js';
@@ -84,7 +85,8 @@ export function mountProfileAvatarGlass(canvas, labelEl, { onScrollDelta, getSce
 
   const glowCoverageTex = createGlowCoverageTexture(gl);
   const bigGlowMatrix = makeBigGlowMatrix();
-  const littleGlowMatrix = makeLittleGlowMatrix(true);
+  const littleGlowMatrixLight = makeLittleGlowMatrix(false);
+  const littleGlowMatrixDark = makeLittleGlowMatrix(true);
 
   const backdropCanvas = document.createElement('canvas');
   const backdropCtx = backdropCanvas.getContext('2d');
@@ -199,7 +201,7 @@ export function mountProfileAvatarGlass(canvas, labelEl, { onScrollDelta, getSce
     return { x: x0, y: glY0, w: Math.max(1, x1 - x0), h: Math.max(1, glY1 - glY0) };
   }
 
-  function drawGlow(cx, cy, drawW, drawH, drawR, localCx, localCy, m, f, glow, rect) {
+  function drawGlow(cx, cy, drawW, drawH, drawR, localCx, localCy, m, f, glow, rect, useDarkGlow) {
     if (!glow) return;
     const u = progGlow.uniforms;
     const run = (matrix, opacity, localized, gx, gy, ex, ey) => {
@@ -240,7 +242,7 @@ export function mountProfileAvatarGlass(canvas, labelEl, { onScrollDelta, getSce
       const gx = localCx + (lx - localCx) * f.scale.x + f.translation.x * f.scale.x;
       const gy = localCy + (ly - localCy) * f.scale.y + f.translation.y * f.scale.y;
       const ext = loc.diameter * GLOW_COVERAGE_EXTENT * loc.scale;
-      run(littleGlowMatrix, loc.alpha, true, gx, gy, ext * f.scale.x, ext * f.scale.y);
+      run(useDarkGlow ? littleGlowMatrixDark : littleGlowMatrixLight, loc.alpha, true, gx, gy, ext * f.scale.x, ext * f.scale.y);
     };
     if (glow.tails) {
       for (const tail of glow.tails) drawLoc(tail);
@@ -301,8 +303,16 @@ export function mountProfileAvatarGlass(canvas, labelEl, { onScrollDelta, getSce
     const ph = rtBackdrop.height;
     const rect = itemDirtyRect(cx, cy, drawW, drawH);
 
-    // Original core/ WebGL2 Liquid Glass material (regular dark)
-    const glass = resolveGlass('regular', { width: m.diameter, height: m.diameter }, 'dark', dpr);
+    // Adaptive original core/ WebGL2 Liquid Glass: blends light <-> dark from backdrop position
+    const bgNormY = clamp((screenTop + m.r) / Math.max(1, vh), 0, 1);
+    const darkT = clamp((bgNormY - 0.34) / 0.32, 0, 1);
+    const lightGlass = resolveGlass('regular', { width: m.diameter, height: m.diameter }, 'light', dpr);
+    const darkGlass = resolveGlass('regular', { width: m.diameter, height: m.diameter }, 'dark', dpr);
+    const glass = darkT <= 0.001
+      ? lightGlass
+      : darkT >= 0.999
+        ? darkGlass
+        : interpolateGlass(lightGlass, darkGlass, darkT);
     const params = buildGlassBackgroundUniforms(glass, pw, ph, dpr, true);
 
     gl.disable(gl.SCISSOR_TEST);
@@ -382,7 +392,7 @@ export function mountProfileAvatarGlass(canvas, labelEl, { onScrollDelta, getSce
     drawQuad();
 
     // Original interactive Flex touch glow pass
-    drawGlow(cx, cy, drawW, drawH, drawR, localCx, localCy, m, f, glow, rect);
+    drawGlow(cx, cy, drawW, drawH, drawR, localCx, localCy, m, f, glow, rect, darkT >= 0.5);
 
     gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
