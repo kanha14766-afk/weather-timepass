@@ -107,6 +107,9 @@ export function mountProfileAvatarGlass(canvas, labelEl, { onScrollDelta, getSce
   let initialTouch = { x: 0, y: 0 };
   let lastTouchY = 0;
   let lastBandTopViewport = 0;
+  let cachedGlassKey = '';
+  let cachedLightGlass = null;
+  let cachedDarkGlass = null;
 
   function getMetrics() {
     const sc = getSceneState ? getSceneState() : { scrollY: 0, safeArea: { top: 0, bottom: 0 } };
@@ -304,15 +307,19 @@ export function mountProfileAvatarGlass(canvas, labelEl, { onScrollDelta, getSce
     const rect = itemDirtyRect(cx, cy, drawW, drawH);
 
     // Adaptive original core/ WebGL2 Liquid Glass: blends light <-> dark from backdrop position
+    const glassKey = `${m.diameter}|${dpr}`;
+    if (cachedGlassKey !== glassKey) {
+      cachedGlassKey = glassKey;
+      cachedLightGlass = resolveGlass('regular', { width: m.diameter, height: m.diameter }, 'light', dpr);
+      cachedDarkGlass = resolveGlass('regular', { width: m.diameter, height: m.diameter }, 'dark', dpr);
+    }
     const bgNormY = clamp((screenTop + m.r) / Math.max(1, vh), 0, 1);
     const darkT = clamp((bgNormY - 0.34) / 0.32, 0, 1);
-    const lightGlass = resolveGlass('regular', { width: m.diameter, height: m.diameter }, 'light', dpr);
-    const darkGlass = resolveGlass('regular', { width: m.diameter, height: m.diameter }, 'dark', dpr);
     const glass = darkT <= 0.001
-      ? lightGlass
+      ? cachedLightGlass
       : darkT >= 0.999
-        ? darkGlass
-        : interpolateGlass(lightGlass, darkGlass, darkT);
+        ? cachedDarkGlass
+        : interpolateGlass(cachedLightGlass, cachedDarkGlass, darkT);
     const params = buildGlassBackgroundUniforms(glass, pw, ph, dpr, true);
 
     gl.disable(gl.SCISSOR_TEST);

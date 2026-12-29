@@ -145,58 +145,75 @@ function initApp() {
     switchTab(item.id, false);
   });
 
-  const miniGlass = miniPlayerCanvas && miniPlayer
-    ? mountMiniPlayerGlass(miniPlayerCanvas, miniPlayer, () => ({
+  // Lazy-mounted WebGL2 glass instances: non-visible glass never loads until needed
+  let miniGlass = null;
+  let topPicksGlass = null;
+  let exploreSearchGlass = null;
+  let profileAvatarGlass = null;
+
+  function ensureMiniPlayerGlass() {
+    if (miniGlass || !miniPlayerCanvas || !miniPlayer) return miniGlass;
+    miniGlass = mountMiniPlayerGlass(miniPlayerCanvas, miniPlayer, () => ({
+      scrollY,
+      activeTab,
+      searchQuery,
+      safeArea: getSafeAreaInsets(),
+      quickPicksX,
+      artistsX,
+      trendingX,
+      newToYouX,
+    }));
+    return miniGlass;
+  }
+
+  function ensureTopPicksGlass() {
+    if (topPicksGlass || !topPicksCanvas) return topPicksGlass;
+    topPicksGlass = mountTopPicksGlass(topPicksCanvas, {
+      onPlayTrack: (track) => playTrack(track),
+      onScrollDelta: (dy) => {
+        stopMomentum();
+        applyScroll(scrollY + dy);
+      },
+      getSceneState: () => ({
         scrollY,
         activeTab,
-        searchQuery,
         safeArea: getSafeAreaInsets(),
-        quickPicksX,
-        artistsX,
-        trendingX,
-        newToYouX,
-      }))
-    : null;
+      }),
+    });
+    return topPicksGlass;
+  }
 
-  const topPicksGlass = topPicksCanvas
-    ? mountTopPicksGlass(topPicksCanvas, {
-        onPlayTrack: (track) => playTrack(track),
-        onScrollDelta: (dy) => {
-          stopMomentum();
-          applyScroll(scrollY + dy);
-        },
-        getSceneState: () => ({
-          scrollY,
-          activeTab,
-          safeArea: getSafeAreaInsets(),
-        }),
-      })
-    : null;
+  function ensureExploreSearchGlass() {
+    if (exploreSearchGlass || !searchCanvas || !searchWrap) return exploreSearchGlass;
+    exploreSearchGlass = mountExploreSearchGlass(searchCanvas, searchWrap, () => ({
+      scrollY,
+      activeTab,
+      searchQuery,
+      safeArea: getSafeAreaInsets(),
+      trendingX,
+      newToYouX,
+    }));
+    return exploreSearchGlass;
+  }
 
-  const exploreSearchGlass = searchCanvas && searchWrap
-    ? mountExploreSearchGlass(searchCanvas, searchWrap, () => ({
+  function ensureProfileAvatarGlass() {
+    if (profileAvatarGlass || !profileAvatarCanvas) return profileAvatarGlass;
+    profileAvatarGlass = mountProfileAvatarGlass(profileAvatarCanvas, profileAvatarLabel, {
+      onScrollDelta: (dy) => {
+        stopMomentum();
+        applyScroll(scrollY + dy);
+      },
+      getSceneState: () => ({
         scrollY,
         activeTab,
-        searchQuery,
         safeArea: getSafeAreaInsets(),
-        trendingX,
-        newToYouX,
-      }))
-    : null;
+      }),
+    });
+    return profileAvatarGlass;
+  }
 
-  const profileAvatarGlass = profileAvatarCanvas
-    ? mountProfileAvatarGlass(profileAvatarCanvas, profileAvatarLabel, {
-        onScrollDelta: (dy) => {
-          stopMomentum();
-          applyScroll(scrollY + dy);
-        },
-        getSceneState: () => ({
-          scrollY,
-          activeTab,
-          safeArea: getSafeAreaInsets(),
-        }),
-      })
-    : null;
+  // Mount initial visible Home glass only
+  ensureTopPicksGlass()?.setVisible(true);
 
   function switchTab(tabId, syncBar = true) {
     if (!tabId) return;
@@ -206,11 +223,14 @@ function initApp() {
       tabbar.setSelectedIndex(TAB_INDEX[tabId], true);
     }
     tabbar.setActiveTab(tabId);
-    topPicksGlass?.setVisible(tabId === 'home');
-    profileAvatarGlass?.setVisible(tabId === 'profile');
+    if (tabId === 'home') ensureTopPicksGlass()?.setVisible(true);
+    else topPicksGlass?.setVisible(false);
+    if (tabId === 'profile') ensureProfileAvatarGlass()?.setVisible(true);
+    else profileAvatarGlass?.setVisible(false);
     if (searchWrap) searchWrap.hidden = tabId !== 'explore';
-    exploreSearchGlass?.setVisible(tabId === 'explore');
-    miniGlass?.invalidateBackdrop();
+    if (tabId === 'explore') ensureExploreSearchGlass()?.setVisible(true);
+    else exploreSearchGlass?.setVisible(false);
+    if (lastHasMini) miniGlass?.invalidateBackdrop();
     scrollY = scrollByTab[tabId] || 0;
     recomputeMaxScroll();
     applyScroll(scrollY);
@@ -222,9 +242,9 @@ function initApp() {
     thumbTimer = setTimeout(() => {
       thumbTimer = 0;
       tabbar.redrawScene();
-      topPicksGlass?.invalidate();
-      exploreSearchGlass?.invalidateBackdrop();
-      miniGlass?.invalidateBackdrop();
+      if (activeTab === 'home') topPicksGlass?.invalidate();
+      if (activeTab === 'explore') exploreSearchGlass?.invalidateBackdrop();
+      if (lastHasMini) miniGlass?.invalidateBackdrop();
     }, 60);
   });
 
@@ -243,14 +263,20 @@ function initApp() {
     applyScroll(scrollY);
   }
 
+  let scrollSyncRaf = 0;
+  function flushScrollSync() {
+    scrollSyncRaf = 0;
+    tabbar.setScrollY(scrollY);
+    if (activeTab === 'home') topPicksGlass?.invalidate();
+    else if (activeTab === 'profile') profileAvatarGlass?.invalidate();
+    else if (activeTab === 'explore') exploreSearchGlass?.invalidateBackdrop();
+    if (lastHasMini) miniGlass?.invalidateBackdrop();
+  }
+
   function applyScroll(nextY) {
     scrollY = clamp(nextY, 0, maxScroll);
     scrollByTab[activeTab] = scrollY;
-    tabbar.setScrollY(scrollY);
-    topPicksGlass?.invalidate();
-    profileAvatarGlass?.invalidate();
-    exploreSearchGlass?.invalidateBackdrop();
-    miniGlass?.invalidateBackdrop();
+    if (!scrollSyncRaf) scrollSyncRaf = requestAnimationFrame(flushScrollSync);
   }
 
   function stopMomentum() {
@@ -436,9 +462,11 @@ function initApp() {
   subscribeStore(syncStoreUi);
 
   let lastHasMini = false;
+  let lastPlayingId = null;
   subscribePlayer((pState) => {
     const t = pState.currentTrack;
     const hasMini = Boolean(t);
+    const curId = t ? t.id : null;
     if (!t) {
       if (miniPlayer) miniPlayer.hidden = true;
       miniGlass?.setVisible(false);
@@ -446,10 +474,14 @@ function initApp() {
         lastHasMini = false;
         recomputeMaxScroll();
       }
+      if (lastPlayingId !== null) {
+        lastPlayingId = null;
+        tabbar.redrawScene();
+      }
       return;
     }
     if (miniPlayer) miniPlayer.hidden = false;
-    miniGlass?.setVisible(true);
+    ensureMiniPlayerGlass()?.setVisible(true);
     if (!lastHasMini) {
       lastHasMini = true;
       recomputeMaxScroll();
@@ -474,8 +506,13 @@ function initApp() {
     if (npTimeRem) npTimeRem.textContent = `-${formatTime(Math.max(0, pState.duration - pState.currentTime))}`;
     npFavBtn?.classList.toggle('is-liked', isFavorite(t.id));
 
-    if (npMode === 'queue') renderQueue();
-    tabbar.redrawScene();
+    if (npMode === 'queue' && curId !== lastPlayingId) renderQueue();
+    // Only redraw full-screen canvas + WebGL mipmaps when the playing track actually changes
+    if (curId !== lastPlayingId) {
+      lastPlayingId = curId;
+      tabbar.redrawScene();
+      miniGlass?.invalidateBackdrop();
+    }
   });
 
   // Mini-player clicks
